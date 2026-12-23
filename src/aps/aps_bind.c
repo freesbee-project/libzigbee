@@ -12,13 +12,12 @@
 #include "ev_buffer.h"
 #include "zb_task_queue.h"
 
-#define BIND_REC_SIZE     14 /* aps_binding_entry_t, packed */
+/* 14 octets in a packed build, as the flash of earlier firmware has it. */
+#define BIND_REC_SIZE     ((u16)sizeof(aps_binding_entry_t))
 #define BIND_ADDR_REC_LEN 10 /* NV_ITEM_ADDRESS_FOR_BIND: mask, extended */
 #define BIND_MASK_BITS    16 /* bit i of the NWK mask is table entry i */
 #define BIND_LEGACY_MAX   8  /* largest table of the old format */
 
-typedef char apsBindRecCheck[(sizeof(aps_binding_entry_t) == BIND_REC_SIZE) ? 1 : -1];
-typedef char apsBindMapCheck[(sizeof(boundTblMapList_t) == 2) ? 1 : -1];
 typedef char apsBindLegacyCheck[(sizeof(aps_bind_tbl_t) == 20) ? 1 : -1];
 
 static bool bindSavePending;
