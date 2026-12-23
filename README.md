@@ -21,6 +21,9 @@ samples pass `ABI=` to their Makefile.
 
     scripts/check_exports.sh <toolchain>/bin/tc32-elf-nm build
 
+    # Single modules on the host, built with the SDK headers
+    tests/host/unit.py
+
     # 64-bit pointers and 16-bit int: syntax and types only (needs clang)
     scripts/check_widths.sh
 
