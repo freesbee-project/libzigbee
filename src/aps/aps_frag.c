@@ -311,7 +311,7 @@ bool aps_fragNwkConfirm(u8 handle, u8 status)
 			if (status == NWK_STATUS_SUCCESS || status == MAC_STA_FRAME_PENDING) {
 				return TRUE;
 			}
-			txFinish(status == MAC_STA_NO_ACK ? APS_STATUS_NO_ACK : status);
+			txFinish(status);
 			return TRUE;
 		}
 	}

@@ -606,8 +606,6 @@ void aps_nwk_data_confirm_cb(void *p)
 	} else if (c.status == NWK_STATUS_ROUTE_DISCOVERY_FAILED ||
 		   c.status == MAC_STA_TRANSACTION_EXPIRED) {
 		apsTxEventPost(e, APS_TX_EVENT_DONE, c.status);
-	} else if (c.status == MAC_STA_NO_ACK) {
-		apsTxEventPost(e, APS_TX_EVENT_RETRY, APS_STATUS_NO_ACK);
 	} else {
 		apsTxEventPost(e, APS_TX_EVENT_RETRY, c.status);
 	}
