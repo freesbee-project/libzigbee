@@ -29,6 +29,9 @@ write code here must not have read it.
   Everything else is ours to design; see `docs/ARCHITECTURE.md`.
 - A role difference is selected by the `ZB_*_ROLE` macros of the SDK.
 - Validate every length before reading a received frame.
+- Do not assume a layout: the library is built with and without
+  `-fpack-struct -fshort-enums -fshort-wchar`. Read and write frames field by
+  field, and give their lengths as constants, never as `sizeof` a structure.
 - Do not assume widths: pointers may be 64 bits, `int` 16 bits. Widen before
   shifting or multiplying. Run `scripts/check_widths.sh` before each commit.
 - C99 as accepted by GCC 4.5.1; `/* */` comments; format with `.clang-format`.

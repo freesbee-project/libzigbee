@@ -39,8 +39,10 @@ COMMON := $(shell cd $(SDK) && find apps/common proj zigbee zbhci platform \
 INC := platform platform/tc32 proj/common proj zigbee/common/includes \
 	zigbee/zbapi zigbee/bdb/includes zigbee/gp zigbee/zcl zigbee/ota \
 	zigbee/wwah zbhci
-CFLAGS := -O2 -ffunction-sections -fdata-sections -fpack-struct -fshort-enums \
-	-finline-small-functions -std=gnu99 -fshort-wchar -fms-extensions -w \
+# ABI= builds without them; the libraries in LIBS must be built the same way.
+ABI ?= -fpack-struct -fshort-enums -fshort-wchar
+CFLAGS := -O2 -ffunction-sections -fdata-sections $(ABI) \
+	-finline-small-functions -std=gnu99 -fms-extensions -w \
 	-DMCU_CORE_8258=1 $(CHANNEL_DEFS)
 
 all: $(APPS:%=$(OUT)/%-$(NAME).bin)

@@ -67,6 +67,7 @@ library, the port, the audits, the port notes or a disassembly.
 | `src/zbapi` sources | subagent (Haiku) of the coordinator | - |
 | `src/gp` sources | subagent (Haiku) of the coordinator | - |
 | integration fixes in `nwk`, `aps`, `zdo` | coordinator | specifications in `docs/spec`, captures of emulator runs (vendor archives as a black box) |
+| building without the ABI flags, width checks | coordinator | captures of emulator runs |
 | requests to self, `ss_networkForget`, descriptor responses, `tests/sdk_apps/probe.c` | coordinator | `docs/spec/port-commits.md` sections 1-2, open SDK sources, captures of emulator runs (vendor archives as a black box) |
 
 Hashes of the annex C test vectors were added to

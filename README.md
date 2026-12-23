@@ -13,6 +13,10 @@ Joining and first application data work in the emulator, also with vendor peers.
     cmake -S . -B build -DTOOLCHAIN_PREFIX=<tc32 toolchain>
     cmake --build build -j
 
+`-DZB_ABI_FLAGS=OFF` builds without `-fpack-struct`, `-fshort-enums` and
+`-fshort-wchar`. Everything linked with the library must agree; for the SDK
+samples pass `ABI=` to their Makefile.
+
 ## Test
 
     scripts/check_exports.sh <toolchain>/bin/tc32-elf-nm build

@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
 # Check that the stack compiles where pointers are 64 bits wide and where int
-# and pointers are 16 bits wide. Syntax and types only: nothing is linked or run.
+# and pointers are 16 bits wide, with the SDK's ABI flags and without them. Syntax and types only: nothing is linked or run.
 #
 # usage: scripts/check_widths.sh            (CLANG=<clang with msp430>)
 cd "$(dirname "$0")/.." || exit 1
@@ -48,7 +48,7 @@ check()
 	for f in src/*/*.c; do
 		case $f in src/sdk/*) continue ;; esac
 		"$CLANG" --target="$triple" -ffreestanding -fsyntax-only -std=gnu99 \
-			-fpack-struct -fshort-enums -fshort-wchar -fms-extensions \
+			"${flags[@]}" \
 			-Werror=incompatible-function-pointer-types \
 			-Werror=int-conversion -Wno-#pragma-messages \
 			-DMCU_CORE_8258=1 -DMCU_STARTUP_8258=1 -DNV_ENABLE=1 \
@@ -57,16 +57,19 @@ check()
 			"${stack[@]}" "${inc[@]}" "$f" 2>> "$tmp/log.$bits.$name" || bad=1
 	done
 	if [ $bad = 0 ]; then
-		echo "$bits-bit $name: ok"
+		echo "$bits-bit $abi $name: ok"
 	else
-		echo "$bits-bit $name: FAILED"
+		echo "$bits-bit $abi $name: FAILED"
 	fi
 	return $bad
 }
 
 pids=()
-for target in "64 x86_64-unknown-linux-elf src/sdk" "16 msp430-elf $tmp/sdk16"; do
-	read -r bits triple sdk <<< "$target"
+for target in "64 x86_64-unknown-linux-elf src/sdk abi" "64 x86_64-unknown-linux-elf src/sdk plain" \
+	"16 msp430-elf $tmp/sdk16 abi" "16 msp430-elf $tmp/sdk16 plain"; do
+	read -r bits triple sdk abi <<< "$target"
+	flags=(-fms-extensions)
+	[ "$abi" = plain ] || flags+=(-fpack-struct -fshort-enums -fshort-wchar)
 	for role in "ed 1 0 0 ZB_ED_ROLE" "router 0 1 0 ZB_ROUTER_ROLE" \
 		"coordinator 0 0 1 ZB_COORDINATOR_ROLE"; do
 		read -r name ed router coord def <<< "$role"

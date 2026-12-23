@@ -45,9 +45,14 @@ set(SDK_INCLUDES
   ${SDK}/zigbee/nwk/includes ${SDK}/zigbee/ss ${SDK}/zigbee/zcl
   ${SDK}/zigbee/zcl/zll_commissioning ${SDK}/zigbee/zdo ${SDK}/zigbee/zbapi)
 
-# -fpack-struct, -fshort-enums and -fshort-wchar are part of the ABI shared
-# with the open part of the SDK; do not change them.
-set(ABI_FLAGS -fpack-struct -fshort-enums -fshort-wchar -fms-extensions)
+# -fpack-struct, -fshort-enums and -fshort-wchar set the ABI shared with the
+# open part of the SDK.
+# The library works either way; everything linked together must agree.
+option(ZB_ABI_FLAGS "Packed structures, short enums and wchar, as the SDK has them" ON)
+set(ABI_FLAGS -fms-extensions)
+if(ZB_ABI_FLAGS)
+  list(APPEND ABI_FLAGS -fpack-struct -fshort-enums -fshort-wchar)
+endif()
 set(CODE_FLAGS -O2 -ffunction-sections -fdata-sections -fomit-frame-pointer
   -fno-inline-functions -finline-small-functions -nostdlib)
 set(WARN_FLAGS -Wall -Wextra -Wno-unused-parameter)
