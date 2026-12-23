@@ -342,6 +342,23 @@ void zdo_ieeeAddrIndicate(void *buf)
 
 /* Simple descriptor (zdo.md 6.3 and the SDK layout): the bytes after the
  * length octet. Returns the number of octets written. */
+/* The 13 octets of the node descriptor (R22 2.3.2.3). */
+static u8 nodeDescEncode(u8 *p, const node_descriptor_t *nd)
+{
+	p[0] = (u8)(nd->logical_type | (nd->complex_descriptor_ava << 3) |
+		    (nd->user_descriptor_ava << 4) | (nd->reserved << 5));
+	p[1] = (u8)(nd->aps_flag | (nd->freq_band << 3));
+	p[2] = nd->mac_capability_flag;
+	p[3] = nd->mcL8;
+	p[4] = nd->mcH8;
+	p[5] = nd->max_buff_size;
+	(void)zbi_put16(p + 6, nd->max_in_tr_size);
+	(void)zbi_put16(p + 8, nd->server_mask);
+	(void)zbi_put16(p + 10, nd->max_out_tr_size);
+	p[12] = nd->desc_capability_field;
+	return 13;
+}
+
 static u8 simpleDescEncode(u8 *p, const af_simple_descriptor_t *sd)
 {
 	u8 *q = p;
@@ -419,14 +436,13 @@ void zdo_descriptorsIndicate(void *buf)
 		node_descriptor_t nd;
 
 		af_nodeDescriptorCopy(&nd);
-		memcpy(pdu + n, &nd, sizeof nd);
-		n = (u8)(n + sizeof nd);
+		n = (u8)(n + nodeDescEncode(pdu + n, &nd));
 	} else if (ind->cluster_id == POWER_DESC_REQ_CLID) {
 		power_descriptor_t pd;
 
 		af_powerDescriptorCopy(&pd);
-		memcpy(pdu + n, &pd, sizeof pd);
-		n = (u8)(n + sizeof pd);
+		pdu[n++] = (u8)(pd.current_power_mode | (pd.available_power_sources << 4));
+		pdu[n++] = (u8)(pd.current_power_source | (pd.current_power_source_level << 4));
 	} else {
 		u8 ep = a[3];
 		const af_simple_descriptor_t *sd = NULL;

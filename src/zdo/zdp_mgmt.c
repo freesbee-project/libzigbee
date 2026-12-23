@@ -146,7 +146,9 @@ void zdo_deviceAnnounceIndicate(void *buf)
 		zb_buf_free(b);
 		return;
 	}
-	memcpy(&req, ind->asdu + 1, sizeof req);
+	memset(&req, 0, sizeof req);
+	req.nwk_addr_local = zbi_get16(ind->asdu + 1);
+	memcpy(req.ieee_addr_local, ind->asdu + 3, sizeof req.ieee_addr_local);
 	/* The conflict handling may take the buffer over. */
 	if (tl_zbNwkAddrConflictDetect(buf, req.nwk_addr_local, req.ieee_addr_local)) {
 		return;
