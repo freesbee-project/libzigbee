@@ -65,7 +65,7 @@ void aps_init(void)
 
 	/* Reset first: a shorter stored table leaves entries behind otherwise. */
 	aps_groupTblReset();
-	if (aps_groupTblNvInit() == 0) {
+	if (aps_groupTblNvInit() != NV_SUCC) {
 		aps_groupTblReset();
 	}
 	aps_init_group_num_set();
