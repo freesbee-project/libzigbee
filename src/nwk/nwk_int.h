@@ -97,6 +97,7 @@
 
 #define NWK_TXF_SECURE 0x01       /* apply NWK security */
 #define NWK_TXF_SKIP_ROUTING 0x02 /* MAC destination = NWK destination */
+#define NWK_TXF_INDIRECT 0x04     /* wait for a poll, whoever the device is */
 
 /* A frame on its way down. hdr->frameControl describes the header completely
  * except the security bit, which follows NWK_TXF_SECURE. payload points into

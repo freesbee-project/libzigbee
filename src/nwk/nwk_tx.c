@@ -280,7 +280,7 @@ void nwk_frameTransmit(nwk_frame_t *f, u16 macDst)
 	req.msdu = frame;
 	if (macDst != MAC_SHORT_ADDR_BROADCAST) {
 		req.txOptions = MAC_TX_OPTION_ACKNOWLEDGED_BIT;
-		if (child && !child->rxOnWhileIdle) {
+		if ((f->flags & NWK_TXF_INDIRECT) || (child && !child->rxOnWhileIdle)) {
 			req.txOptions |= MAC_TX_OPTION_INDIRECT_TRANSMISSION_BIT;
 		}
 	}
