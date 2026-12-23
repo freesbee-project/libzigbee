@@ -58,6 +58,9 @@ static void nwkClearAll(bool cold)
 		ZB_EXTPANID_ZERO(g_zbNIB.extPANId);
 		g_zbNwkCtx.is_factory_new = 1;
 	}
+	/* nwkSecureAllFrames is TRUE by default in R22 and not part of
+	 * nwkNibDefault. Without security securityLevel is 0. */
+	g_zbNIB.secAllFrames = 1;
 	g_zbNIB.seqNum = (u8)ZB_RANDOM();
 }
 

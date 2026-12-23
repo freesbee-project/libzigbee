@@ -38,7 +38,8 @@ Fields marked (R) do not exist in the ED role. In that role the open defaults le
 | `addrAlloc` | stochastic | the only supported method |
 | `updateId` | 0 | |
 | `stackProfile` | 2 | |
-| `secAllFrames`, `allFresh` | from security configuration | |
+| `secAllFrames` | 1 | R22 default of `nwkSecureAllFrames`; not in the default NIB of the SDK, so the stack sets it |
+| `allFresh` | from security configuration | not used |
 | `maxDepth` | 15 | |
 | `reportConstantCost` | 0 | |
 | `symLink` | 1 in the router role | |
