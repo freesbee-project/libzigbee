@@ -253,6 +253,8 @@ static void discRouterBeacon(const mac_panDesc_t *pd, const zb_mac_beacon_payloa
 	if (pd->coordPanId == NIB_PAN_ID() &&
 	    memcmp(bp->extended_panid, g_zbNIB.extPANId, sizeof(extPANId_t)) != 0) {
 		nwk_panIdBeacon(pd->coordPanId, bp->extended_panid);
+	} else if (pd->coordPanId != NIB_PAN_ID()) {
+		nwk_panIdHeard(pd->coordPanId);
 	}
 	if (pd->coordAddr.addrMode == ZB_ADDR_64BIT_DEV) {
 		memcpy(ext, pd->coordAddr.addr.extAddr, sizeof(addrExt_t));

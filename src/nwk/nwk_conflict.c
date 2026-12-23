@@ -20,6 +20,7 @@
 #define CONFLICT_REPORT_JITTER_MS NWK_MAX_BROADCAST_JITTER
 /* How long a device waits for a second sighting of a PAN ID conflict. */
 #define PAN_WINDOW_MS             2000u
+#define PAN_REPORT_HOLD_MS        60000u /* no second report of a conflict before */
 /* Retries of a PAN ID change that cannot start yet (ms). */
 #define PAN_RETRY_MS              100u
 /* Tries to find a PAN ID that no other network uses. */
@@ -157,6 +158,7 @@ static bool rptPending;
 static u16 rptAddr;
 static ev_timer_event_t panWinTimer; /* window of the PAN ID conflict */
 static bool panReported;             /* a report of the PAN ID conflict was sent */
+static bool panSeenTwice;            /* the conflict is confirmed */
 
 /* Ignored in the first nwkBroadcastDeliveryTime of operation. */
 static bool windowOpen(void)
@@ -172,6 +174,7 @@ static void panConflictReset(void)
 	g_zbNwkCtx.panIdConflict = 0;
 	g_zbNwkCtx.known_panids_cnt = 0;
 	panReported = FALSE;
+	panSeenTwice = FALSE;
 }
 
 static void panClear(void)
@@ -473,50 +476,79 @@ static void panReportSend(const u16 *ids, u8 n)
 	}
 }
 
+static void panIdKnown(u16 panId)
+{
+	u8 i;
+
+	for (i = 0; i < g_zbNwkCtx.known_panids_cnt; i++) {
+		if (g_zbNwkCtx.known_panids[i] == panId) {
+			return;
+		}
+	}
+	if (i < PANID_TABLE_SIZE) {
+		g_zbNwkCtx.known_panids[i] = panId;
+		g_zbNwkCtx.known_panids_cnt = (u8)(i + 1);
+	}
+}
+
+/* Another PAN heard while the conflict is being confirmed: the report names
+ * them all, so that the manager avoids them (R22 3.6.1.13.1). */
+void nwk_panIdHeard(u16 panId)
+{
+	if (g_zbNwkCtx.panIdConflict && !panReported) {
+		panIdKnown(panId);
+	}
+}
+
+/* End of the window in which PANs are collected, and later of the time in
+ * which a report is not repeated. */
 static int panWinCb(void *data)
 {
+	u16 known[PANID_TABLE_SIZE];
+	u8 n = g_zbNwkCtx.known_panids_cnt;
+	u8 i;
+
 	(void)data;
-	panConflictReset();
-	return -1;
+	if (!panSeenTwice || panReported || !g_zbNwkCtx.joined || g_zbNwkCtx.panidUpdateRecv) {
+		panConflictReset();
+		return -1;
+	}
+	for (i = 0; i < n; i++) {
+		known[i] = g_zbNwkCtx.known_panids[i];
+	}
+	if (g_zbNIB.managerAddr == NIB_NETWORK_ADDRESS()) {
+		panSeenTwice = FALSE;
+		panManagerStart(known, n);
+		return -1;
+	}
+	panReportSend(known, n);
+	panReported = TRUE;
+	/* The report may be lost or refused: a conflict that stays is reported
+	 * again after a while. */
+	return (int)PAN_REPORT_HOLD_MS;
 }
 
 /* A beacon with our PAN ID and another extended PAN ID (nwk-join.md 11). The
  * first one asks for beacons; the conflict acts only on the second. */
 void nwk_panIdBeacon(u16 panId, const u8 *extPanId)
 {
-	u16 known[PANID_TABLE_SIZE];
-	u8 n;
-	u8 i;
-
 	if (!g_zbNwkCtx.joined || g_zbNwkCtx.panidUpdateRecv || panReported ||
 	    panId != g_zbNIB.panId || ZB_64BIT_ADDR_CMP(extPanId, g_zbNIB.extPANId)) {
 		return;
 	}
-	if (!g_zbNwkCtx.panIdConflict) {
-		g_zbNwkCtx.panIdConflict = 1;
-		g_zbNwkCtx.known_panids[0] = panId;
-		g_zbNwkCtx.known_panids_cnt = 1;
-		mac_beaconRequestSend();
-		if (ev_timer_exist(&panWinTimer)) {
-			ev_unon_timer(&panWinTimer);
-		}
-		panWinTimer.cb = panWinCb;
-		ev_on_timer(&panWinTimer, PAN_WINDOW_MS);
+	if (g_zbNwkCtx.panIdConflict) {
+		panSeenTwice = TRUE;
 		return;
 	}
+	g_zbNwkCtx.panIdConflict = 1;
+	g_zbNwkCtx.known_panids_cnt = 0;
+	panIdKnown(panId);
+	mac_beaconRequestSend();
 	if (ev_timer_exist(&panWinTimer)) {
 		ev_unon_timer(&panWinTimer);
 	}
-	n = g_zbNwkCtx.known_panids_cnt;
-	for (i = 0; i < n; i++) {
-		known[i] = g_zbNwkCtx.known_panids[i];
-	}
-	if (g_zbNIB.managerAddr == NIB_NETWORK_ADDRESS()) {
-		panManagerStart(known, n);
-	} else {
-		panReportSend(known, n);
-		panReported = TRUE;
-	}
+	panWinTimer.cb = panWinCb;
+	ev_on_timer(&panWinTimer, PAN_WINDOW_MS);
 }
 
 /* Network report from a device (nwk-join.md 11). Only the manager acts. */

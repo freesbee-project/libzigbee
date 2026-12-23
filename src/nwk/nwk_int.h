@@ -291,6 +291,8 @@ void nwk_parentSecondTick(void);        /* child timeouts */
 void nwk_childKeepalive(u16 shortAddr); /* data poll of a child */
 /* A beacon with our PAN id and another extended PAN id. */
 void nwk_panIdBeacon(u16 panId, const u8 *extPanId);
+/* A beacon of a PAN with another PAN ID. */
+void nwk_panIdHeard(u16 panId);
 void nwk_conflictClear(void);
 /* A broadcast with our source address that we did not send. Ignored in the
  * first nwkBroadcastDeliveryTime of operation. */
