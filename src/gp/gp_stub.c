@@ -369,6 +369,13 @@ gp_data_ind_entry_t *gpDataIndGet(u8 handle)
 
 /* ---- dedicated stub: receive (gp.md 4) ------------------------------------ */
 
+/* cGp_dataReq returns s32, a timer callback int: they differ where int is
+ * 16 bits. */
+static int dataReqCb(void *arg)
+{
+	return (int)cGp_dataReq(arg);
+}
+
 /* Builds the reply to a received frame from the queued request and sends it
  * GP_TX_OFFSET later (gp.md 5). The queue is emptied when the reply is sent. */
 static void gpReplySend(const gp_data_req_t *q, bool maint)
@@ -429,7 +436,7 @@ static void gpReplySend(const gp_data_req_t *q, bool maint)
 	cr.gpMpduHandle = q->gpepHandle;
 	cr.txOptions.useMACACK = 0;
 	memcpy(rb->buf, &cr, sizeof cr);
-	if (!ev_timer_taskPost(cGp_dataReq, rb, GP_TX_OFFSET)) {
+	if (!ev_timer_taskPost(dataReqCb, rb, GP_TX_OFFSET)) {
 		zb_buf_free(rb);
 		return;
 	}
