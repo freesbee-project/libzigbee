@@ -33,3 +33,9 @@ The architecture (`docs/ARCHITECTURE.md`) and the internal headers were written
 by the implementing coordinator from the specifications and the SDK headers, in
 a session started in this repository. It did not open the reconstructed
 library, the port, the audits, the port notes or a disassembly.
+
+## Implementation
+
+| Files | Implementer | Inputs besides this repository |
+|---|---|---|
+| `src/common` sources | subagent (Haiku) of the coordinator | open SDK `proj/os/ev_timer.c` for the timer callback convention |

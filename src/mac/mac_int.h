@@ -7,7 +7,29 @@
  *   mac_data.c     MCPS-DATA, poll (child), beacons in both directions
  *   mac_mlme.c     scan, start, reset, association, disassociation, orphan
  *   mac_indirect.c transactions of sleeping children (router, coordinator)
- * All section numbers are those of docs/spec/mac.md. */
+ * All section numbers are those of docs/spec/mac.md.
+ *
+ * Who defines what (SDK symbols and the functions below):
+ *   mac.c          g_zbMacCtx, macAppIndCb, mac_appIndCbRegister,
+ *                  tl_zbMacInit (calls mac_trxInit and every mac_*Init),
+ *                  tl_zbMacReset, tl_zbMacChannelSet, tl_zbMacTaskProc
+ *                  (one TL_Q_NWK2MAC message to mac_*Req / mac_*Rsp, then
+ *                  mac_txPoll, mac_dataPoll, mac_mlmePoll), mac_txDone
+ *                  (dispatch by kind)
+ *   mac_frame.c    mac_hdrParse, mac_hdrBuild, tl_zbMacHdrSize,
+ *                  zb_macDataFilter
+ *   mac_tx.c       mac_txEnqueue, mac_txBusy, mac_txInit, mac_txPoll,
+ *                  mac_txAckReceived, mac_txAckAwaited, mac_rxStateUpdate,
+ *                  mac_cmdFrameGet, mac_cmdFrameRelease, mac_cmdSend,
+ *                  mac_trxInit, mac_trigger_tx, mac_getTrxState,
+ *                  tl_zbMacStateBusy, zb_macDataSendHandler
+ *   mac_rx.c       zb_macDataRecvHandler and the main-context dispatch to
+ *                  mac_rx*
+ *   mac_data.c     tl_zbMacMcpsDataRequestProc, mac_beaconRequestSend and
+ *                  every function of the data and polling section below
+ *   mac_mlme.c     every function of the management section below
+ *   mac_indirect.c every function of the indirect section below,
+ *                  mac_rxDataReq, tl_zbMacPendingDataCheck, mac_secondTick */
 #ifndef MAC_INT_H
 #define MAC_INT_H
 
@@ -44,7 +66,6 @@ typedef struct {
 bool mac_hdrParse(mac_hdr_t *h, const u8 *frame, u8 len);
 /* Writes the header of h (fcf, seq, addresses); returns its length. */
 u8 mac_hdrBuild(u8 *out, const mac_hdr_t *h);
-/* The length tl_zbMacHdrSize(h->fcf) gives. */
 
 /* ---- transmission (mac_tx.c) ------------------------------------------- */
 
