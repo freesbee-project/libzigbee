@@ -1,0 +1,37 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* What APS offers the security service beyond the SDK headers. */
+#ifndef APS_IF_H
+#define APS_IF_H
+
+#include "zbi.h"
+#include "ss_if.h"
+
+typedef struct {
+	u16 dstAddr;      /* short, unicast or broadcast */
+	addrExt_t dstExt; /* needed when apsSecure; else ignored */
+	const u8 *cmd;    /* command identifier first */
+	u8 len;
+	u8 handle;        /* aps_handle_e */
+	bool apsSecure;
+	u8 keyId;         /* SS_KEYID_* when apsSecure */
+	bool nwkSecure;
+	bool ackRequest;
+	bool noRouteDiscovery;
+	u8 radius;        /* 0: NWK default */
+} aps_cmdReq_t;
+
+/* Build the APS command frame of req into out; returns its length, 0 when it
+ * cannot be secured. out holds at least 2 + SS_APS_AUX_MAX + len + 4 octets.
+ * Used directly for the inner frame of a Tunnel. */
+u8 aps_cmdFrameBuild(u8 *out, const aps_cmdReq_t *req);
+
+/* Send a command. APS takes its own buffer; req and cmd stay the caller's.
+ * The result arrives by ss_apsCmdConfirm(handle) for the handles listed in
+ * aps.md 5. FALSE: not accepted, no confirm will come. */
+bool aps_cmdSend(const aps_cmdReq_t *req);
+
+/* Send an APDU another device built (Tunnel, relayed keys): unchanged,
+ * without NWK security, radius 1. */
+bool aps_relaySend(u16 dstAddr, const u8 *apdu, u8 len, u8 handle);
+
+#endif /* APS_IF_H */

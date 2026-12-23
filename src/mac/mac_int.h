@@ -1,0 +1,167 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Internal to the MAC. Files:
+ *   mac.c          g_zbMacCtx, init/reset, task procedure, application hooks
+ *   mac_frame.c    header parsing and building, receive filter (RAM code)
+ *   mac_tx.c       transmit queue, CSMA-CA, acknowledgement, completion
+ *   mac_rx.c       receive interrupt hand-over, main-context dispatch
+ *   mac_data.c     MCPS-DATA, poll (child), beacons in both directions
+ *   mac_mlme.c     scan, start, reset, association, disassociation, orphan
+ *   mac_indirect.c transactions of sleeping children (router, coordinator)
+ * All section numbers are those of docs/spec/mac.md. */
+#ifndef MAC_INT_H
+#define MAC_INT_H
+
+#include "zbi.h"
+#include "mac_if.h"
+#include "mac_phy.h"
+#include "mac_trx_api.h"
+
+#define MAC_MAX_FRAME 125 /* without check sequence */
+
+/* A parsed header. Addresses are copied out of the frame. */
+typedef struct {
+	u16 fcf;
+	u8 seq;
+	u8 dstMode;
+	u8 srcMode;
+	u16 dstPan;
+	u16 srcPan; /* dstPan when compressed */
+	tl_zb_addr_t dst;
+	tl_zb_addr_t src;
+	u8 len; /* header length */
+} mac_hdr_t;
+
+#define MAC_FCF_TYPE(f) ((f) & 7)
+#define MAC_FCF_SEC 0x0008
+#define MAC_FCF_PENDING 0x0010
+#define MAC_FCF_ACKREQ 0x0020
+#define MAC_FCF_COMPRESS 0x0040
+#define MAC_FCF_DSTMODE(f) (((f) >> 10) & 3)
+#define MAC_FCF_VERSION(f) (((f) >> 12) & 3)
+#define MAC_FCF_SRCMODE(f) (((f) >> 14) & 3)
+
+/* FALSE when the header does not fit in len octets (len without FCS). */
+bool mac_hdrParse(mac_hdr_t *h, const u8 *frame, u8 len);
+/* Writes the header of h (fcf, seq, addresses); returns its length. */
+u8 mac_hdrBuild(u8 *out, const mac_hdr_t *h);
+/* The length tl_zbMacHdrSize(h->fcf) gives. */
+
+/* ---- transmission (mac_tx.c) ------------------------------------------- */
+
+/* What the completion of a queued frame has to do. */
+typedef enum {
+	MAC_TXK_DATA,       /* MCPS-DATA.confirm in buf */
+	MAC_TXK_BEACON_REQ, /* scan or stand-alone beacon request */
+	MAC_TXK_ORPHAN_REQ,
+	MAC_TXK_ASSOC_REQ,  /* buf: the association request */
+	MAC_TXK_ASSOC_POLL, /* data request of a joining device */
+	MAC_TXK_ASSOC_RSP,  /* indirect only */
+	MAC_TXK_ORPHAN_RSP, /* buf: the orphan response */
+	MAC_TXK_POLL,       /* buf: the poll request */
+	MAC_TXK_REALIGN,    /* broadcast realignment before MLME-START */
+	MAC_TXK_DISASSOC,
+	MAC_TXK_BEACON
+} mac_txKind_e;
+
+typedef struct mac_trans_s mac_trans_t; /* indirect transaction */
+
+typedef struct {
+	u8 *frame;       /* header and payload, no FCS */
+	u8 len;
+	u8 kind;         /* mac_txKind_e */
+	zb_buf_t *buf;   /* owning buffer, may be NULL */
+	mac_trans_t *trans; /* NULL for a direct frame */
+} mac_txFrame_t;
+
+/* Queue a frame; sequence number and acknowledgement request are read from
+ * the frame. MAC_SUCCESS, MAC_STA_NO_RESOURCES or MAC_STA_FRAME_TOO_LONG;
+ * on failure nothing is queued and no completion follows. Transmission
+ * starts in a later task, so completion never happens inside the call. */
+u8 mac_txEnqueue(const mac_txFrame_t *f);
+/* Completion, in main context, implemented by mac.c which dispatches by
+ * kind. status: mac.md 5.3. rssi: of the acknowledgement or -110. */
+void mac_txDone(const mac_txFrame_t *f, u8 status, s8 rssi);
+bool mac_txBusy(void); /* a frame in progress or the queue not empty */
+void mac_txInit(void);
+void mac_txPoll(void); /* due timeouts; called from tl_zbMacTaskProc */
+/* Interrupt context, from the receive interrupt. */
+void mac_txAckReceived(u8 seq, bool pending, s8 rssi);
+bool mac_txAckAwaited(void);
+/* Receiver on or off according to PIB, scan, waits and windows. */
+void mac_rxStateUpdate(void);
+
+/* The reserved frame buffer for MAC commands and beacons
+ * (g_zbMacCtx.txRawDataBuf). NULL while occupied. */
+u8 *mac_cmdFrameGet(void);
+void mac_cmdFrameRelease(void);
+/* Header from the PIB for the forms of mac.md 3.3, then queue the frame in
+ * the command buffer. h->seq is filled in. */
+u8 mac_cmdSend(mac_hdr_t *h, const u8 *payload, u8 len, u8 kind,
+	       zb_buf_t *buf);
+
+/* ---- receive (mac_rx.c, mac_data.c, mac_mlme.c) ------------------------ */
+
+/* A received frame in main context. The handler owns buf. */
+typedef struct {
+	zb_buf_t *buf;
+	mac_hdr_t hdr;
+	u8 *frame;   /* first octet of the MAC header */
+	u8 *payload;
+	u8 payloadLen;
+	u8 lqi;
+	s8 rssi;
+	u32 timestamp;
+} mac_rxFrame_t;
+
+void mac_rxData(mac_rxFrame_t *rx);       /* mac_data.c */
+void mac_rxBeacon(mac_rxFrame_t *rx);     /* mac_data.c */
+void mac_rxBeaconReq(mac_rxFrame_t *rx);  /* mac_data.c, router roles */
+void mac_rxAssocReq(mac_rxFrame_t *rx);   /* mac_mlme.c, router roles */
+void mac_rxAssocRsp(mac_rxFrame_t *rx);   /* mac_mlme.c */
+void mac_rxDisassoc(mac_rxFrame_t *rx);   /* mac_mlme.c */
+void mac_rxDataReq(mac_rxFrame_t *rx);    /* mac_indirect.c */
+void mac_rxPanConflict(mac_rxFrame_t *rx); /* mac_mlme.c, coordinator */
+void mac_rxOrphan(mac_rxFrame_t *rx);     /* mac_mlme.c */
+void mac_rxRealign(mac_rxFrame_t *rx);    /* mac_mlme.c */
+
+/* ---- data service and polling (mac_data.c) ----------------------------- */
+void mac_dataConfirm(zb_buf_t *buf, u8 status, s8 rssi);
+void mac_pollReq(zb_buf_t *buf);
+void mac_pollDone(zb_buf_t *buf, u8 status);
+/* Post-poll receive window (7.2). */
+void mac_pollWindowOpen(void);
+void mac_pollWindowClose(void);
+void mac_beaconDone(u8 status);
+void mac_dataInit(void);
+void mac_dataPoll(void); /* window and beacon timeouts */
+
+/* ---- management (mac_mlme.c) ------------------------------------------- */
+void mac_scanReq(zb_buf_t *buf);
+void mac_startReq(zb_buf_t *buf);
+void mac_resetReq(zb_buf_t *buf);
+void mac_assocReq(zb_buf_t *buf);
+void mac_assocRsp(zb_buf_t *buf);
+void mac_disassocReq(zb_buf_t *buf);
+void mac_orphanRsp(zb_buf_t *buf);
+/* Completion of the command kinds owned by mac_mlme.c. */
+void mac_mlmeTxDone(const mac_txFrame_t *f, u8 status);
+bool mac_mlmeScanning(void);
+bool mac_mlmeAssocRxOn(void); /* waiting for the association response */
+bool mac_mlmeAssocAwaitingData(void); /* 4.2: drop other commands */
+/* A beacon was accepted; TRUE while a scan counts it. */
+void mac_mlmeBeaconSeen(void);
+void mac_mlmeInit(void);
+void mac_mlmePoll(void); /* scan and association timers */
+
+/* ---- indirect queue (mac_indirect.c, router roles) --------------------- */
+#if ZB_ROUTER_ROLE
+/* Takes a copy of the frame. MAC_SUCCESS or MAC_STA_TRANSACTION_OVERFLOW.
+ * The confirm is that of f->kind, delivered through mac_txDone. */
+u8 mac_indirectAdd(const mac_txFrame_t *f, u8 addrMode, const u8 *addr);
+/* Completion of a frame with trans set; removes or keeps the transaction and
+ * returns TRUE when f must now be confirmed. */
+bool mac_indirectTxDone(const mac_txFrame_t *f, u8 status);
+void mac_indirectInit(void);
+#endif
+
+#endif /* MAC_INT_H */

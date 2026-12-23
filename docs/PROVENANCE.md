@@ -28,3 +28,8 @@ a repeat.
 The coordinating session wrote the build files, test harness and decisions. It
 saw reports of the authors and auditors and passages of the specifications, not
 the old sources.
+
+The architecture (`docs/ARCHITECTURE.md`) and the internal headers were written
+by the implementing coordinator from the specifications and the SDK headers, in
+a session started in this repository. It did not open the reconstructed
+library, the port, the audits, the port notes or a disassembly.
