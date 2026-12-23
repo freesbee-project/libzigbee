@@ -51,7 +51,6 @@ bool aps_hdrParse(aps_hdr_t *h, const u8 *p, u8 len)
 			return FALSE;
 		}
 		h->counter = p[1];
-		h->cmdId = p[2];
 		h->hdrLen = 2; /* the identifier is payload, see aps_int.h */
 		return TRUE;
 	}
@@ -378,7 +377,7 @@ void aps_nwk_data_indication_cb(void *p)
 		/* Commands are never fragmented: an extended header is dropped
 		 * silently (aps.md 8.2). */
 		if ((h.fc & APS_FC_EXT) || nd.srcAddr == NIB_NETWORK_ADDRESS() || groupNwk ||
-		    nd.dstAddr != NIB_NETWORK_ADDRESS() || !cmdAccepted(h.cmdId)) {
+		    nd.dstAddr != NIB_NETWORK_ADDRESS()) {
 			zb_buf_free(buf);
 			return;
 		}
@@ -414,6 +413,13 @@ void aps_nwk_data_indication_cb(void *p)
 		payloadLen = (u8)(nd.nsduLen - h.hdrLen);
 	}
 	payload = frame + h.hdrLen + auxLen;
+
+	/* The command identifier is encrypted with the payload: it is known only
+	 * now. */
+	if (isCmd && (payloadLen == 0 || !cmdAccepted(payload[0]))) {
+		zb_buf_free(buf);
+		return;
+	}
 
 	memset(&ind, 0, sizeof ind);
 	ind.dst_addr_mode =

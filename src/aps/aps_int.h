@@ -49,7 +49,6 @@ typedef struct {
 	u16 profile;
 	u8 srcEp;
 	u8 counter;
-	u8 cmdId; /* commands: the first payload octet, not part of hdrLen */
 	u8 extFc;
 	u8 block;
 	u8 ackBits;
