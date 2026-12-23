@@ -518,7 +518,8 @@ void tl_zbMacMcpsDataIndicationHandler(void *arg)
 #if ZB_ROUTER_ROLE
 			/* Without a record it was sent by another device with our
 			 * address (nwk-join.md 10). */
-			if (!g_zbNIB.uniqueAddr && !nwk_brcKnown(src, rx.hdr.seqNum)) {
+			if (!g_zbNIB.uniqueAddr && type != FRAME_TYPE_COMMAND &&
+			    !nwk_brcKnown(src, rx.hdr.seqNum)) {
 				nwk_localConflict();
 			}
 #endif

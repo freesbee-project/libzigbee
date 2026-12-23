@@ -526,6 +526,13 @@ bool nwk_brcReceive(const nwk_rx_t *rx)
 	u8 seq = rx->hdr.seqNum;
 	int i;
 
+	/* Route requests and link status have no record and are not relayed
+	 * here (nwk-routing.md 4.4, 7.1). */
+	if (rx->hdr.frameControl.frameType == FRAME_TYPE_COMMAND && rx->payloadLen != 0 &&
+	    (rx->payload[0] == NWK_CMD_ROUTE_REQUEST || rx->payload[0] == NWK_CMD_LINK_STATUS)) {
+		return src != NIB_NETWORK_ADDRESS();
+	}
+
 	i = brcFind(src, seq);
 	if (i >= 0) {
 		/* A duplicate. Its MAC sender may have relayed the frame. */
