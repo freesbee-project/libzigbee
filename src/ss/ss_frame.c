@@ -189,7 +189,9 @@ bool ss_nwkUnsecure(zb_buf_t *buf, u8 *frame, u8 hdrLen, u8 *len, u16 macSrc)
 	}
 
 	counter = zbi_get32(aux + 1);
-	e = nwk_neTblGetByShortAddr(macSrc);
+	/* The sender is the device the nonce names (R22 4.3.1.2): the MAC
+	 * source is outside the MIC and anyone may set it. */
+	e = nwk_neTblGetByExtAddr(aux + 5);
 	seq = aux[13];
 
 	if (counter == SS_FRAMECOUNT_MAX) {
