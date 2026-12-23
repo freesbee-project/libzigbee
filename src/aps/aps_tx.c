@@ -402,7 +402,7 @@ static bool txAddrReqSend(aps_tx_cache_list_t *e)
 	p[10] = 0; /* start index */
 
 	aps_nwkSend(nb, nb->buf + S, (u8)(hl + ZDP_ADDR_REQ_LEN), ZDP_BROADCAST_ADDR,
-		    ZB_ADDR_16BIT_DEV_OR_BROADCAST, 0, FALSE, TRUE, FALSE, APS_CMD_HANDLE_ACK);
+		    ZB_ADDR_16BIT_DEV_OR_BROADCAST, 0, TRUE, TRUE, FALSE, APS_CMD_HANDLE_ACK);
 	return TRUE;
 }
 
