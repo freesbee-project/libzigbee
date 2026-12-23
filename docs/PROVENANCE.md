@@ -39,3 +39,8 @@ library, the port, the audits, the port notes or a disassembly.
 | Files | Implementer | Inputs besides this repository |
 |---|---|---|
 | `src/common` sources | subagent (Haiku) of the coordinator | open SDK `proj/os/ev_timer.c` for the timer callback convention |
+| `src/ss/ss_ccm.c`, `tests/host` | subagent (Haiku) of the coordinator, adjusted by the coordinator | R22 annexes A, B, C |
+
+Hashes of the annex C test vectors were added to
+`scripts/cleanroom/public_keys.txt` after checking that each value occurs in the
+text of the standard.

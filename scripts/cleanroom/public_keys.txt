@@ -2,3 +2,12 @@
 e07a1c500e3b072107e09a884d9fdede0372eacae51af8d7809fb20e4d396359 Zigbee R22, default global Trust Center link key
 982b17be3bf8ea3ad2857a8fe756d1a7088e42d6bb9acbb0d82d516c17f9d5c5 Base Device Behavior, install code example (cited from general knowledge)
 664a7cca3f6df6bf008be84ed56833e8f701c6357cfee6d51ad427c8565c2db3 Base Device Behavior, key of the install code example (cited from general knowledge)
+dfedd5e79e863c936d12a94d68548a13daa3370697a178f2f769431a711f962c Zigbee R22 annex C, test vector used by tests/host/test_ccm.c
+cc161f2f686ae3e196c83cb50b062bb8362ebf48743e8fb89acf540487ead8cb Zigbee R22 annex C, test vector used by tests/host/test_ccm.c
+b81ed8a2f75db8f80dc0352f045efc7a06bd94ada705029dc0ded40ae9a2f79e Zigbee R22 annex C, test vector used by tests/host/test_ccm.c
+e03146dc362d92c82bf84a4624e9052d66576537fd6aa9dd382368174add5d44 Zigbee R22 annex C, test vector used by tests/host/test_ccm.c
+0a401ad07690c86341574bd761d585492e4638c6118dc4d8b6ec83e921c4c326 Zigbee R22 annex C, test vector used by tests/host/test_ccm.c
+246e6bdf8a2a18ea1584caf8f78d515944d260d5a116cedc181adeb598adb394 Zigbee R22 annex C, test vector used by tests/host/test_ccm.c
+73ef516eef05a00ce16060cf60cc80ba53f602caf30941e8dc6327a42beaf0e7 Zigbee R22 annex C, test vector used by tests/host/test_ccm.c
+0bbab30612e6ae32301fdf06d03d013ff2227972dab4859e39911eee9e1c03ac Zigbee R22 annex C, test vector used by tests/host/test_ccm.c
+86090127032d3b17c6b2413143c973a9aa7808661de1803e989ca192aeaee27e Zigbee R22 annex C, test vector used by tests/host/test_ccm.c
