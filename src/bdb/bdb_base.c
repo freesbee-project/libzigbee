@@ -9,6 +9,7 @@
 #include "bdb.h"
 #include "security_service.h"
 #include "zcl_zll_commissioning.h"
+#include "drv_nv.h"
 
 /* Set the distributed and Trust Center link keys (bdb.md 3). The key type of
  * the Trust Center link is taken only for a factory-new device. */
@@ -85,7 +86,11 @@ void bdb_outgoingFrameCountUpdate(u8 repower)
 		cnt += SS_UPDATE_FRAMECOUNT_THRES;
 	}
 	ss_ib.outgoingFrameCounter = cnt;
-	ss_ib.prevOutgoingFrameCounter = cnt;
+	/* The counter has its own NV record: a start-up reads that one. Until
+	 * it is written the periodic save still has to happen. */
+	if (nv_nwkFrameCountSaveToFlash(cnt) == NV_SUCC) {
+		ss_ib.prevOutgoingFrameCounter = cnt;
+	}
 	zdo_ssInfoSaveToFlash();
 }
 
