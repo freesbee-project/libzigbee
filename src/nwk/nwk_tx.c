@@ -374,6 +374,15 @@ void tl_zbNwkNldeDataRequestHandler(void *arg)
 #if ZB_ED_ROLE
 	h->frameControl.endDevInitiator = (g_zbNIB.parentInfo != 0) ? 1 : 0;
 #endif
+	if (req.useAlias) {
+		/* Sent in the name of another device, a Green Power one for
+		 * instance (R22 3.2.1.1): nothing of the own identity. */
+		h->srcAddr = req.aliasSrcAddr;
+		h->seqNum = req.aliasSeqNum;
+		h->frameControl.srcIEEEAddr = 0;
+		h->frameControl.endDevInitiator = 0;
+		memset(h->srcIeeeAddr, 0, sizeof(addrExt_t));
+	}
 	if (req.securityEnable && SS_IB().securityLevel != 0) {
 		f.flags |= NWK_TXF_SECURE;
 	}

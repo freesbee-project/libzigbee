@@ -485,7 +485,7 @@ void nwk_brcSend(nwk_frame_t *f)
 		nwk_dataConfirm(f->buf, f->handle, NWK_STATUS_BT_TABLE_FULL);
 		return;
 	}
-	brcNewRecord((u8)i, NIB_NETWORK_ADDRESS(), f->hdr.seqNum);
+	brcNewRecord((u8)i, f->hdr.srcAddr, f->hdr.seqNum);
 
 #if ZB_ROUTER_ROLE
 	{

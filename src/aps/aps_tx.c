@@ -48,6 +48,10 @@
 #define TXF_NWK_MCAST     0x40
 #define TXF_NO_DISC_ROUTE 0x80
 
+/* An aliased entry has resv[0] set and keeps the alias at the start of its
+ * packet buffer, in front of the APDU: NWK address, sequence number. */
+#define TX_ALIAS_LEN 3
+
 /* Internal result of txQueue: no packet buffer, nothing confirmed. */
 #define TXQ_NOBUF 0xfe
 
@@ -148,7 +152,7 @@ static bool destShort(const aps_tx_cache_list_t *e, u16 *nwk)
  * refuses is answered here with a failed confirm, so every request gets one. */
 static void nwkRequest(zb_buf_t *buf, u8 *apdu, u8 len, u16 dst, u8 mode, u8 radius, bool nwkSecure,
 		       bool discoverRoute, bool skipRouting, u8 handle, bool interPan,
-		       const u8 *ieee)
+		       const u8 *ieee, const u8 *alias)
 {
 	nlde_data_req_t req;
 	nlde_data_cnf_t cnf;
@@ -164,6 +168,11 @@ static void nwkRequest(zb_buf_t *buf, u8 *apdu, u8 len, u16 dst, u8 mode, u8 rad
 	req.nsdu = apdu;
 	req.nsduLen = len;
 	req.unicastSkipRouting = skipRouting;
+	if (alias != NULL) {
+		req.useAlias = TRUE;
+		req.aliasSrcAddr = zbi_get16(alias);
+		req.aliasSeqNum = alias[2];
+	}
 	if (ieee != NULL) {
 		memcpy(req.ieeAddr, ieee, sizeof(addrExt_t));
 	}
@@ -186,7 +195,7 @@ void aps_nwkSend(zb_buf_t *buf, u8 *apdu, u8 len, u16 dst, u8 dstMode, u8 radius
 		 bool discoverRoute, bool skipRouting, u8 handle)
 {
 	nwkRequest(buf, apdu, len, dst, dstMode, radius, nwkSecure, discoverRoute, skipRouting,
-		   handle, FALSE, NULL);
+		   handle, FALSE, NULL, NULL);
 }
 
 /* ---- confirms ------------------------------------------------------------ */
@@ -369,12 +378,13 @@ static u8 txSend(aps_tx_cache_list_t *e)
 
 		nwkRequest(nb, apdu, (u8)total, 0,
 			   byExt ? ZB_ADDR_64BIT_DEV : ZB_ADDR_16BIT_DEV_OR_BROADCAST, e->blockNum,
-			   FALSE, FALSE, FALSE, e->handler, TRUE, byExt ? ext : NULL);
+			   FALSE, FALSE, FALSE, e->handler, TRUE, byExt ? ext : NULL, NULL);
 		return APS_STATUS_SUCCESS;
 	}
 	nwkRequest(nb, apdu, (u8)total, dst, mode, e->blockNum, (flags & TXF_NWK_SECURE) != 0,
 		   (g_zbNwkCtx.discoverRoute != 0) && !(flags & TXF_NO_DISC_ROUTE),
-		   (flags & TXF_SKIP_ROUTING) != 0, e->handler, FALSE, NULL);
+		   (flags & TXF_SKIP_ROUTING) != 0, e->handler, FALSE, NULL,
+		   e->resv[0] ? bufOf(e->payload)->buf : NULL);
 	return APS_STATUS_SUCCESS;
 }
 
@@ -904,7 +914,8 @@ static u8 txQueue(const aps_data_req_t *req, u8 mode, const aps_address_t *addr,
 	}
 	unicast = delivery == APS_DELIVERY_UNICAST;
 	fc |= (u8)(delivery << 2);
-	if (unicast && (req->tx_options & APS_TX_OPT_ACK_TX)) {
+	/* The acknowledgement of an aliased frame would go to the alias. */
+	if (unicast && !req->useAlias && (req->tx_options & APS_TX_OPT_ACK_TX)) {
 		fc |= APS_FC_ACKREQ;
 		ackNeed = TRUE;
 	}
@@ -953,6 +964,11 @@ static u8 txQueue(const aps_data_req_t *req, u8 mode, const aps_address_t *addr,
 		return cnf.status;
 	}
 	e->resv[1] = flags;
+	if (req->useAlias) {
+		zbi_put16(nb->buf, req->aliasSrcAddr);
+		nb->buf[TX_ALIAS_LEN - 1] = req->aliasSeqNum;
+		e->resv[0] = 1;
+	}
 	e->blockNum = req->radius;
 	apsTxEventPost(e, APS_TX_EVENT_TX_TODO, 0);
 	return APS_STATUS_SUCCESS;
