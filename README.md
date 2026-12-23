@@ -16,6 +16,9 @@ Status: specifications written and audited (`docs/spec/`); no stack code yet.
 
     scripts/check_exports.sh <toolchain>/bin/tc32-elf-nm build
 
+    # 64-bit pointers and 16-bit int: syntax and types only (needs clang)
+    scripts/check_widths.sh
+
     # Link the SDK samples with the archives, then run them in mcuemu
     make -j8 -f tests/sdk_apps/Makefile SDK=<tl_zigbee_sdk> TC32=<toolchain> \
         LIBS=$PWD/build NAME=new OUT=<dir>
