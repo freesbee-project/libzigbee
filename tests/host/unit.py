@@ -89,6 +89,8 @@ def build(test, abi, work):
 
     exe = work / test.stem
     link = [CC, "-fsanitize=address,undefined", *objs, "-o", str(exe)]
+    if sys.platform == "darwin":
+        link.append("-Wl,-no_fixup_chains") # packed structures hold pointers
     r = run(link)
     if r.returncode:
         missing = sorted({m for rx in UNDEFINED for m in rx.findall(r.stderr)})

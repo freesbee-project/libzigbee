@@ -14,11 +14,11 @@
 #include "nwk_neighbor.h"
 #include "nwk_addr_map.h"
 #include "drv_nv.h"
+#include "zbi_nv.h"
 #include "ev_buffer.h"
 
-#define NV_MOD      NV_MODULE_ADDRESS_TABLE
-#define NV_SECT_NUM ((u8)MODULE_SECTOR_NUM)
-#define NV_IDX_NUM  ((u16)MODULE_IDX_NUM(NV_MODULE_ADDRESS_TABLE))
+#define NV_MOD     NV_MODULE_ADDRESS_TABLE
+#define NV_IDX_NUM ((u16)MODULE_IDX_NUM(NV_MODULE_ADDRESS_TABLE))
 
 /* Record sizes (nwk-tables.md 4.1 to 4.3). */
 #define NB_REC_LEN   12 /* neighbour: short, extended, depth, flags */
@@ -137,9 +137,11 @@ static bool mBdExt(const u8 *rec, const void *key)
 static bool nvFind(u8 item, u16 len, nvMatch_t match, const void *key, u8 *rec, u8 *sect, u16 *idx)
 {
 	u8 s;
+	u8 end;
 	u16 i;
 
-	for (s = 0; s < NV_SECT_NUM; s++) {
+	zbi_nvSectors(NV_MOD, item, len, &s, &end);
+	for (; s < end; s++) {
 		for (i = 0; i < NV_IDX_NUM; i++) {
 			if (nv_flashReadByIndex(NV_MOD, item, s, i, len, rec) == NV_SUCC &&
 			    match(rec, key)) {
@@ -274,11 +276,13 @@ static void edTimeoutRestore(void)
 {
 	u8 rec[ED_REC_LEN];
 	u8 s;
+	u8 end;
 	u16 i;
 	u32 t;
 	tl_zb_normal_neighbor_entry_t *e;
 
-	for (s = 0; s < NV_SECT_NUM; s++) {
+	zbi_nvSectors(NV_MOD, NV_ITEM_ED_TIMEOUT, ED_REC_LEN, &s, &end);
+	for (; s < end; s++) {
 		for (i = 0; i < NV_IDX_NUM; i++) {
 			if (nv_flashReadByIndex(NV_MOD, NV_ITEM_ED_TIMEOUT, s, i, ED_REC_LEN,
 						rec) != NV_SUCC) {
@@ -306,10 +310,12 @@ void nwk_nvRestore(void)
 {
 	u8 rec[NB_REC_MAX];
 	u8 s;
+	u8 end;
 	u16 i;
 	bool parentDone = false;
 
-	for (s = 0; s < NV_SECT_NUM; s++) {
+	zbi_nvSectors(NV_MOD, NV_ITEM_ADDRESS_FOR_NEIGHBOR, NB_REC_LEN, &s, &end);
+	for (; s < end; s++) {
 		for (i = 0; i < NV_IDX_NUM; i++) {
 			if (nv_flashReadByIndex(NV_MOD, NV_ITEM_ADDRESS_FOR_NEIGHBOR, s, i,
 						NB_REC_LEN, rec) == NV_SUCC) {

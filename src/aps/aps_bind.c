@@ -9,6 +9,7 @@
 #include "aps_int.h"
 #include "nwk_addr_map.h"
 #include "drv_nv.h"
+#include "zbi_nv.h"
 #include "ev_buffer.h"
 #include "zb_task_queue.h"
 
@@ -223,9 +224,12 @@ static bool legacyIeee(u8 d, u8 *ext)
 {
 	u8 rec[BIND_ADDR_REC_LEN];
 	u8 s;
+	u8 end;
 	u16 i;
 
-	for (s = 0; s < MODULE_SECTOR_NUM; s++) {
+	zbi_nvSectors(NV_MODULE_ADDRESS_TABLE, NV_ITEM_ADDRESS_FOR_BIND, BIND_ADDR_REC_LEN, &s,
+		      &end);
+	for (; s < end; s++) {
 		for (i = 0; i < BIND_IDX_NUM; i++) {
 			if (nv_flashReadByIndex(NV_MODULE_ADDRESS_TABLE, NV_ITEM_ADDRESS_FOR_BIND,
 						s, i, BIND_ADDR_REC_LEN, rec) != NV_SUCC) {
@@ -244,9 +248,12 @@ static bool legacyIeee(u8 d, u8 *ext)
 static void legacyAddrRecordsRemove(void)
 {
 	u8 s;
+	u8 end;
 	u16 i;
 
-	for (s = 0; s < MODULE_SECTOR_NUM; s++) {
+	zbi_nvSectors(NV_MODULE_ADDRESS_TABLE, NV_ITEM_ADDRESS_FOR_BIND, BIND_ADDR_REC_LEN, &s,
+		      &end);
+	for (; s < end; s++) {
 		for (i = 0; i < BIND_IDX_NUM; i++) {
 			u8 rec[BIND_ADDR_REC_LEN];
 

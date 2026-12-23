@@ -14,6 +14,7 @@
 #include "ev_timer.h"
 #include "security_service.h"
 #include "drv_nv.h"
+#include "zbi_nv.h"
 #include "nwk_addr_map.h"
 #include "nwk_ctx.h"
 #include "aps_api.h"
@@ -201,7 +202,14 @@ static void pairCtrReset(void)
  * *idx - 1 in sector *sect. */
 static bool kpNext(u8 *sect, u16 *idx, ss_dev_pair_set_t *rec)
 {
-	for (; *sect < MODULE_SECTOR_NUM; (*sect)++, *idx = 0) {
+	u8 first, end;
+
+	zbi_nvSectors(NV_MODULE_KEYPAIR, NV_ITEM_SS_KEY_PAIR, sizeof *rec, &first, &end);
+	if (*sect < first) {
+		*sect = first;
+		*idx = 0;
+	}
+	for (; *sect < end; (*sect)++, *idx = 0) {
 		for (; *idx < KP_IDX_NUM; (*idx)++) {
 			if (nv_flashReadByIndex(NV_MODULE_KEYPAIR, NV_ITEM_SS_KEY_PAIR, *sect, *idx,
 						sizeof *rec, (u8 *)rec) == NV_SUCC &&
