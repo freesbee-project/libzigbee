@@ -13,6 +13,7 @@
 #define GP_SEC_MIC_LEN   4
 #define GP_NONCE_LEN     13
 #define GP_HDR_MAX       10   /* frame control, extension, SrcID, counter */
+#define GP_L2_ASDU_MAX   116  /* no GPDF carries more */
 #define GP_SEC_CTRL      0x05 /* security control of a received frame */
 #define GP_SEC_CTRL_IEEE 0xC5 /* security control of a key sent to a GPD */
 
@@ -107,8 +108,19 @@ u8 gpCcmStar(u8 appId, gpdId_t gpdId, u8 gpdfSecKey, u8 gpdfSecLevel, u8 endpoin
 	zbi_put32(micBuf, mic);
 
 	if (gpdfSecLevel == GP_SEC_LEVEL_4BFC_4BMIC) {
-		return (aes_ccmDecAuthTran(GP_SEC_MIC_LEN, pKey, nonce, gpdAsdu, gpdAsduLen, hdr,
-					   hl, micBuf) == 0)
+		/* Authentication only: the payload belongs to the authenticated
+		 * octets and there is no message. The MIC is sent encrypted. */
+		u8 a[GP_HDR_MAX + GP_L2_ASDU_MAX];
+		u8 none = 0;
+
+		if (gpdAsduLen > GP_L2_ASDU_MAX) {
+			return FAILURE;
+		}
+		memcpy(a, hdr, hl);
+		memcpy(a + hl, gpdAsdu, gpdAsduLen);
+		aes_ccmDecTran(GP_SEC_MIC_LEN, pKey, nonce, &none, 0, NULL, 0, micBuf);
+		return (aes_ccmDecAuthTran(GP_SEC_MIC_LEN, pKey, nonce, &none, 0, a,
+					   (u8)(hl + gpdAsduLen), micBuf) == 0)
 			       ? SUCCESS
 			       : FAILURE;
 	}
