@@ -30,6 +30,11 @@ void zdo_nlmeRouteDiscCnf(void *buf);   /* nlme_routeDisc_cnf_t */
  * announce the device and save zb_info. Called synchronously. */
 void zdo_ownAddrChanged(void);
 
+#if ZB_ROUTER_ROLE
+/* The APS parent announce countdown expired (zdo.md 6.14). */
+void zdo_parentAnnounceSend(void);
+#endif
+
 /* ---- from security ------------------------------------------------------ */
 void zdo_ssAuthDone(void);          /* the network key was accepted */
 void zdo_ssRejoinNeeded(void);      /* TC rejoin instead of a key switch */

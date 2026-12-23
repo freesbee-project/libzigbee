@@ -93,5 +93,7 @@ bool aps_fragNwkConfirm(u8 handle, u8 status);
 
 void aps_bindInit(void);
 void aps_interPanSend(zb_buf_t *buf); /* buf: aps_data_req_t */
+/* NWK confirm of an inter-PAN frame; FALSE when the handle is none. */
+bool aps_interPanConfirm(u8 handle, u8 status);
 
 #endif /* APS_INT_H */

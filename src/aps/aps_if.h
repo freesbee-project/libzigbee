@@ -34,4 +34,8 @@ bool aps_cmdSend(const aps_cmdReq_t *req);
  * without NWK security, radius 1. */
 bool aps_relaySend(u16 dstAddr, const u8 *apdu, u8 len, u8 handle);
 
+/* ZDO got a NWK_addr_rsp (payload from the sequence number): sends what
+ * waited for the address. FALSE: nothing waited. */
+bool aps_nwkAddrRspReceived(const u8 *zdp, u8 len);
+
 #endif /* APS_IF_H */

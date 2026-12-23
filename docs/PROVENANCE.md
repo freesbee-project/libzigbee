@@ -52,6 +52,8 @@ library, the port, the audits, the port notes or a disassembly.
 | `src/nwk/nwk_leave.c`, `src/nwk/nwk_enddev.c`, `src/nwk/nwk_conflict.c` | subagent (Haiku) of the coordinator | - |
 | `src/ss/ss_ib.c`, `src/ss/ss_frame.c` | subagent (Haiku) of the coordinator | - |
 | `src/ss/ss_cmd.c`, `src/ss/ss_tc.c` | subagent (Haiku) of the coordinator | - |
+| `src/aps/aps.c`, `src/aps/aps_tx.c`, `src/aps/aps_frag.c` | subagent (Haiku) of the coordinator | - |
+| `src/aps/aps_rx.c`, `src/aps/aps_bind.c`, `src/aps/aps_intrp.c` | subagent (Haiku) of the coordinator | - |
 
 Hashes of the annex C test vectors were added to
 `scripts/cleanroom/public_keys.txt` after checking that each value occurs in the
