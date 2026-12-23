@@ -16,8 +16,10 @@ write code here must not have read it.
 - **Specification authors and auditors** may read everything, write only in
   `docs/spec/`, and never write code here. See `docs/spec-rules.md`.
 - A gap in a specification is reported to the maintainer, not filled from the old code.
-- Before implementing, copy `scripts/cleanroom/settings.json` to
-  `.claude/settings.json`: it blocks the forbidden paths.
+- `.claude/settings.json` (a copy of `scripts/cleanroom/settings.json`) blocks the
+  forbidden paths for sessions started here. Specification authors work from a
+  session started elsewhere.
+- Never commit key material. Run `scripts/cleanroom/check_keys.py` before each commit.
 - Record who did what in `docs/PROVENANCE.md`.
 
 ## Rules for the code

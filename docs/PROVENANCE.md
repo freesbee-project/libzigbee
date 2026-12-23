@@ -15,7 +15,16 @@ Audit reports and working notes are not part of the repository.
 
 | Module | Specification author | Audit | Implementer | Similarity check |
 |---|---|---|---|---|
-| common, mac | agent S1 | pending | - | - |
-| nwk | agent S2 | pending | - | - |
-| aps, ss, af | agent S3 | pending | - | - |
-| zdo, zbapi, bdb, gp | agent S4 | pending | - | - |
+| common, mac | agent S1 | separate agent, pass after edits, spec/audit-common-mac.md | - | - |
+| nwk | agent S2 | separate agent, pass after edits, spec/audit-nwk.md | - | - |
+| aps, ss, af | agent S3 | separate agent, pass after edits, spec/audit-aps-ss-af.md | - | - |
+| zdo, zbapi, bdb, gp | agent S4 | separate agent, pass after edits, spec/audit-zdo-zbapi-bdb-gp.md | - | - |
+
+The author of `zbapi.md` had copied the values of two master keys into a draft.
+The audit found them; they were removed before the first commit of the file and
+before any implementer started. `scripts/cleanroom/check_keys.py` guards against
+a repeat.
+
+The coordinating session wrote the build files, test harness and decisions. It
+saw reports of the authors and auditors and passages of the specifications, not
+the old sources.

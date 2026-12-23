@@ -1,0 +1,4 @@
+# sha256 of the lower-case hex form, then where the value is published
+e07a1c500e3b072107e09a884d9fdede0372eacae51af8d7809fb20e4d396359 Zigbee R22, default global Trust Center link key
+982b17be3bf8ea3ad2857a8fe756d1a7088e42d6bb9acbb0d82d516c17f9d5c5 Base Device Behavior, install code example (cited from general knowledge)
+664a7cca3f6df6bf008be84ed56833e8f701c6357cfee6d51ad427c8565c2db3 Base Device Behavior, key of the install code example (cited from general knowledge)

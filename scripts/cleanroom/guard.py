@@ -13,6 +13,7 @@ import sys
 FORBIDDEN = [
     (r"zephyr-zigbee", "the Zephyr port, whose stack core was imported from the reconstruction"),
     (r"\.\./zephyr-iot-drivers", "possible copies of the reconstruction"),
+    (r"docs/spec/(?:port-notes|audit-)", "notes that are not for implementers"),
     (r"objdump|tc32-elf-gdb|tcdb", "disassembly"),
 ]
 # Patterns of one machine, not committed: one "pattern<TAB>reason" per line.

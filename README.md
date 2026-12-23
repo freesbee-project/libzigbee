@@ -5,7 +5,7 @@ Zigbee SDK links against: MAC, NWK, APS, security, ZDO, BDB base and Green Power
 stubs. The output is three archives: `libzb_ed.a`, `libzb_router.a` and
 `libzb_coordinator.a`.
 
-Status: specifications in progress; no stack code yet.
+Status: specifications written and audited (`docs/spec/`); no stack code yet.
 
 ## Build
 
