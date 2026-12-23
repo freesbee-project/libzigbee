@@ -46,6 +46,7 @@ static bool routerPost(void);
 static u8 proc;           /* mgr_proc_t */
 static u8 inFlight;       /* INFL_* */
 static bool procRejoined; /* the start is a rejoin or direct join */
+static bool tcRejoin;     /* a Trust Center rejoin runs */
 
 static ev_timer_event_t keyTmr; /* network key wait */ /* first ED poll after a join */
 static ev_timer_event_t discTmr;                       /* spacing of discovery scans, retries */
@@ -188,6 +189,12 @@ static void startDone(u8 status)
 
 	tmStop(&keyTmr);
 	tmStop(&rbTmr);
+	/* A failed Trust Center rejoin leaves the device as it was, so that a
+	 * later secured rejoin does not wait for a key. */
+	if (tcRejoin && status != ZDO_SUCCESS) {
+		aps_ib.aps_authenticated = 1;
+	}
+	tcRejoin = FALSE;
 	proc = PROC_NONE;
 	procRejoined = FALSE;
 	rb.endPending = FALSE;
@@ -896,18 +903,23 @@ void zdo_ssAuthDone(void)
 	}
 }
 
-/* The security service asks for a Trust Center rejoin instead of a key
- * switch (ss.md 8). The procedure is not specified in zdo.md; nothing is
- * started here. */
 /* The network key was rotated and not adopted (ss.md 8.1): Trust Center
- * rejoin, which is a rejoin without network security. */
+ * rejoin, which is a rejoin without network security after which the key is
+ * waited for again (R22 4.6.3.3). */
 void zdo_ssRejoinNeeded(void)
 {
 	bool insecure = aps_ib.aps_use_insecure_join;
+	bool authenticated = aps_ib.aps_authenticated;
 
 	aps_ib.aps_use_insecure_join = TRUE;
-	(void)zdo_nwkRejoinStart(ZB_TRANSCEIVER_ALL_CHANNELS_MASK,
-				 zdo_cfg_attributes.config_nwk_scan_duration);
+	aps_ib.aps_authenticated = 0;
+	if (zdo_nwkRejoinStart(ZB_TRANSCEIVER_ALL_CHANNELS_MASK,
+			       zdo_cfg_attributes.config_nwk_scan_duration) == ZDO_SUCCESS) {
+		tcRejoin = TRUE;
+	} else {
+		aps_ib.aps_authenticated = authenticated;
+	}
+	/* The request carries the choice: NWK does not read the setting. */
 	aps_ib.aps_use_insecure_join = insecure;
 }
 
@@ -924,6 +936,7 @@ void zdo_mgrAbort(void)
 	proc = PROC_NONE;
 	procRejoined = FALSE;
 	rb.endPending = FALSE;
+	tcRejoin = FALSE;
 }
 
 void zdo_nlmeResetCnf(void *buf)

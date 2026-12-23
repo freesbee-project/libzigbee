@@ -46,6 +46,7 @@ static struct {
 	u32 chans;     /* requested channels */
 	u8 scanDur;
 	capability_info_t cap;
+	bool secure;       /* SecurityEnable of the request */
 	extPANId_t reqExt; /* extended PAN ID requested */
 	tl_zb_addition_neighbor_entry_t *cand;
 	u8 origChannel; /* own network before a rejoin */
@@ -157,7 +158,7 @@ static bool joinSecure(void)
 {
 	u8 i;
 
-	if (SS_IB().securityLevel == 0 || aps_ib.aps_use_insecure_join) {
+	if (SS_IB().securityLevel == 0 || !g_join.secure) {
 		return FALSE;
 	}
 	if (SS_IB().activeSecureMaterialIndex >= SECUR_N_SECUR_MATERIAL) {
@@ -920,6 +921,7 @@ void tl_zbNwkNlmeJoinRequestHandler(void *arg)
 	g_join.chans = req.scanChannels & ZB_TRANSCEIVER_ALL_CHANNELS_MASK;
 	g_join.scanDur = req.scanDuration;
 	g_join.cap = req.capabilityInfo;
+	g_join.secure = req.securityEnabled;
 	memcpy(g_join.reqExt, req.extPANId, sizeof(extPANId_t));
 	g_join.lastStatus = NWK_STATUS_NOT_PERMITTED;
 
