@@ -269,8 +269,13 @@ static void rxAck(zb_buf_t *buf, u16 src, const aps_hdr_t *h)
 
 /* ---- commands (aps.md 7.6) ----------------------------------------------- */
 
-static bool cmdAccepted(u8 id)
+/* dst is the own address or a broadcast one: only the network key and the
+ * key switch are sent to all (R22 4.4.3, 4.4.6). */
+static bool cmdAccepted(u8 id, u16 dst)
 {
+	if (!ZBI_IS_UNICAST(dst) && id != 0x05 && id != 0x09) {
+		return FALSE;
+	}
 #if ZB_COORDINATOR_ROLE
 	return id == 0x06 || id == 0x08 || id == 0x0F; /* Update-Device, Request-Key, Verify-Key */
 #elif ZB_ROUTER_ROLE
@@ -377,7 +382,7 @@ void aps_nwk_data_indication_cb(void *p)
 		/* Commands are never fragmented: an extended header is dropped
 		 * silently (aps.md 8.2). */
 		if ((h.fc & APS_FC_EXT) || nd.srcAddr == NIB_NETWORK_ADDRESS() || groupNwk ||
-		    nd.dstAddr != NIB_NETWORK_ADDRESS()) {
+		    (nd.dstAddr != NIB_NETWORK_ADDRESS() && ZBI_IS_UNICAST(nd.dstAddr))) {
 			zb_buf_free(buf);
 			return;
 		}
@@ -416,7 +421,7 @@ void aps_nwk_data_indication_cb(void *p)
 
 	/* The command identifier is encrypted with the payload: it is known only
 	 * now. */
-	if (isCmd && (payloadLen == 0 || !cmdAccepted(payload[0]))) {
+	if (isCmd && (payloadLen == 0 || !cmdAccepted(payload[0], nd.dstAddr))) {
 		zb_buf_free(buf);
 		return;
 	}
@@ -455,7 +460,7 @@ void aps_nwk_data_indication_cb(void *p)
 	}
 
 	/* 5. acknowledgement, if one is requested; otherwise the sender repeats */
-	if ((h.fc & APS_FC_ACKREQ) && !groupNwk &&
+	if ((h.fc & APS_FC_ACKREQ) && !groupNwk && ZBI_IS_UNICAST(nd.dstAddr) &&
 	    (isCmd || APS_FC_DELIVERY(h.fc) == APS_DELIVERY_UNICAST)) {
 		ackOk = aps_ackSend(&ind, &h, secured, nwkSecured, 0, 0);
 		if (!ackOk) {
