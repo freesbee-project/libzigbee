@@ -42,6 +42,7 @@ typedef struct {
 	addrExt_t srcExt; /* source IEEE address used in the nonce */
 	u8 keyId;
 	bool uniqueKey;   /* a key of this pair only, not a global one */
+	bool pendingKey;  /* the key under negotiation (ss_pendingKey) */
 } ss_apsSecInfo_t;
 
 /* apdu: a received APS frame, hdrLen up to the auxiliary header, *len the

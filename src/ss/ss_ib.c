@@ -1,0 +1,656 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* The security information base, its keys and counters (ss.md 1, 2, 3, 4):
+ * ss_ib, the keys under negotiation, the mode, the network keys, the link key
+ * pairs with their incoming counters in RAM, and the outgoing frame counter.
+ * Frame protection that uses them is in ss_frame.c.
+ *
+ * The open SDK defines tcLinkKeyCentralDefault, linkKeyDistributedCertification
+ * and touchLinkKeyCertification: they are used here as extern only. The master
+ * keys are supplied by the build (ss.md 1.1); without a value the key is zero
+ * and the build prints a note. No key constant is written in this file. */
+
+#include "ss_int.h"
+#include "ev.h"
+#include "ev_timer.h"
+#include "security_service.h"
+#include "drv_nv.h"
+#include "nwk_addr_map.h"
+#include "nwk_ctx.h"
+#include "aps_api.h"
+#include "zb_af.h"
+#include "zdo_api.h"
+
+#define SS_TIMEOUT_PERIOD_MS      5000
+#define SS_FRAMECOUNT_MAX         0xFFFFFFFFul
+#define SS_FRAMECOUNT_SAVE_MARGIN 64 /* save this far before the 1024 bound */
+
+#ifndef SS_UPDATE_FRAMECOUNT_THRES
+#define SS_UPDATE_FRAMECOUNT_THRES 1024
+#endif
+
+#define KP_IDX_NUM ((u16)MODULE_IDX_NUM(NV_MODULE_KEYPAIR))
+
+/* ---- helpers ----------------------------------------------------------- */
+
+static bool ssAddrEq(const u8 *a, const u8 *b)
+{
+	return memcmp(a, b, EXT_ADDR_LEN) == 0;
+}
+
+static bool ssAddrIsZero(const u8 *a)
+{
+	u8 i;
+
+	for (i = 0; i < EXT_ADDR_LEN; i++) {
+		if (a[i] != 0) {
+			return FALSE;
+		}
+	}
+	return TRUE;
+}
+
+static bool ssAddrIsFF(const u8 *a)
+{
+	u8 i;
+
+	for (i = 0; i < EXT_ADDR_LEN; i++) {
+		if (a[i] != 0xFF) {
+			return FALSE;
+		}
+	}
+	return TRUE;
+}
+
+/* A TC address that is zero is unknown, all 0xFF means distributed. */
+static bool ssTcKnown(void)
+{
+	return !ssAddrIsZero(ss_ib.trust_center_address) && !ssAddrIsFF(ss_ib.trust_center_address);
+}
+
+static bool ssKeyIsZero(const u8 *k)
+{
+	u8 i;
+
+	for (i = 0; i < CCM_KEY_SIZE; i++) {
+		if (k[i] != 0) {
+			return FALSE;
+		}
+	}
+	return TRUE;
+}
+
+/* Largest number of pairs: the address map bounds them (ss.md 4.2). */
+static u16 ssPairBound(void)
+{
+	return (TL_ZB_NWK_ADDR_MAP_SIZE < TL_ZB_NWK_ADDR_MAP_NUM) ? TL_ZB_NWK_ADDR_MAP_SIZE
+								  : TL_ZB_NWK_ADDR_MAP_NUM;
+}
+
+/* ---- master keys (ss.md 1.1) ------------------------------------------- */
+
+#ifdef SS_LINKKEY_DISTRIBUTED_MASTER
+const u8 linkKeyDistributedMaster[CCM_KEY_SIZE] = SS_LINKKEY_DISTRIBUTED_MASTER;
+#else
+#pragma message                                                                                    \
+	"ss: linkKeyDistributedMaster not supplied by the build; distributed joining is unavailable"
+const u8 linkKeyDistributedMaster[CCM_KEY_SIZE] = {0};
+#endif
+
+#ifdef SS_TOUCHLINK_KEY_MASTER
+const u8 touchLinkKeyMaster[CCM_KEY_SIZE] = SS_TOUCHLINK_KEY_MASTER;
+#else
+#pragma message "ss: touchLinkKeyMaster not supplied by the build; touchlink is unavailable"
+const u8 touchLinkKeyMaster[CCM_KEY_SIZE] = {0};
+#endif
+
+/* ---- static data ------------------------------------------------------- */
+
+#if ZB_COORDINATOR_ROLE
+ss_tc_keyPair_t g_ssTcKeyPair[SS_TC_KEY_PAIR_CACHE_NUM];
+#else
+ss_dev_keyPair_t g_ssDevKeyPair;
+#endif
+
+ss_info_base_t ss_ib = {
+	.keyPairSetNew =
+#if ZB_COORDINATOR_ROLE
+		(u8 *)g_ssTcKeyPair,
+#else
+		(u8 *)&g_ssDevKeyPair,
+#endif
+	.tcLinkKey = (u8 *)tcLinkKeyCentralDefault,
+	.distributeLinkKey = (u8 *)linkKeyDistributedMaster,
+	.touchLinkKey = (u8 *)touchLinkKeyMaster,
+};
+
+/* Set by ss_pubLinkKeySelect. Nothing reads it yet: the header has no getter
+ * for the public candidates of ss.md 3.3 (see the report). */
+static ss_pubLinkKeyOpt_e ssPubLinkKs = LINKKEY_MASTER_KEY_EN;
+
+#if ZB_COORDINATOR_ROLE
+/* The own counter reached 0x80000000: the application is told once per start
+ * (ss.md 6.2). Cleared by ss_zdoInit. */
+static bool ssOwnCntNotified;
+#endif
+
+/* ---- incoming counters of unique pairs, in RAM (ss.md 4.2) ------------ */
+
+typedef struct {
+	addrExt_t addr;
+	u32 counter;
+	bool used;
+} ss_pairCtr_t;
+
+static ss_pairCtr_t pairCtr[TL_ZB_NWK_ADDR_MAP_NUM];
+
+static ss_pairCtr_t *pairCtrFind(const u8 *addr)
+{
+	u8 i;
+
+	for (i = 0; i < TL_ZB_NWK_ADDR_MAP_NUM; i++) {
+		if (pairCtr[i].used && ssAddrEq(pairCtr[i].addr, addr)) {
+			return &pairCtr[i];
+		}
+	}
+	return NULL;
+}
+
+static ss_pairCtr_t *pairCtrAdd(const u8 *addr, u32 counter)
+{
+	ss_pairCtr_t *p = pairCtrFind(addr);
+	u8 i;
+
+	if (p == NULL) {
+		u16 used = 0;
+
+		for (i = 0; i < TL_ZB_NWK_ADDR_MAP_NUM; i++) {
+			if (pairCtr[i].used) {
+				used++;
+			} else if (p == NULL) {
+				p = &pairCtr[i];
+			}
+		}
+		if (p == NULL || used >= ssPairBound()) {
+			return NULL;
+		}
+		memcpy(p->addr, addr, EXT_ADDR_LEN);
+		p->used = TRUE;
+	}
+	p->counter = counter;
+	return p;
+}
+
+static void pairCtrForget(const u8 *addr)
+{
+	ss_pairCtr_t *p = pairCtrFind(addr);
+
+	if (p != NULL) {
+		p->used = FALSE;
+	}
+}
+
+static void pairCtrReset(void)
+{
+	memset(pairCtr, 0, sizeof pairCtr);
+}
+
+/* ---- key pair records in NV (ss.md 4.2) -------------------------------- */
+
+/* Steps to the next valid record from position (*sect, *idx). On TRUE the
+ * record is in rec and the position is just after it: the record's index is
+ * *idx - 1 in sector *sect. */
+static bool kpNext(u8 *sect, u16 *idx, ss_dev_pair_set_t *rec)
+{
+	for (; *sect < MODULE_SECTOR_NUM; (*sect)++, *idx = 0) {
+		for (; *idx < KP_IDX_NUM; (*idx)++) {
+			if (nv_flashReadByIndex(NV_MODULE_KEYPAIR, NV_ITEM_SS_KEY_PAIR, *sect, *idx,
+						sizeof *rec, (u8 *)rec) == NV_SUCC &&
+			    rec->used != 0) {
+				(*idx)++;
+				return TRUE;
+			}
+		}
+	}
+	return FALSE;
+}
+
+/* Position of the first valid record of addr with the given type. */
+static bool kpPosOf(const u8 *addr, u8 wantType, u8 *sect, u16 *idx, ss_dev_pair_set_t *rec)
+{
+	u8 s = 0;
+	u16 i = 0;
+
+	while (kpNext(&s, &i, rec)) {
+		if (ssAddrEq(rec->device_address, addr) && rec->apsLinkKeyType == wantType) {
+			*sect = s;
+			*idx = (u16)(i - 1);
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+static void ssNvPairsClear(void)
+{
+	u8 s = 0;
+	u16 i = 0;
+	ss_dev_pair_set_t rec;
+
+	while (kpNext(&s, &i, &rec)) {
+		nv_itemDeleteByIndex(NV_MODULE_KEYPAIR, NV_ITEM_SS_KEY_PAIR, s, (u16)(i - 1));
+	}
+}
+
+/* ---- initialisation and mode (ss.md 3) --------------------------------- */
+
+void ss_zdoInit(bool enSecurity)
+{
+	u32 frameCnt = 0;
+	bool restored = FALSE;
+
+	/* Negotiated keys and their timers do not outlive a run. */
+#if ZB_COORDINATOR_ROLE
+	memset(g_ssTcKeyPair, 0, sizeof g_ssTcKeyPair);
+#else
+	if (g_ssDevKeyPair.pTimeoutEvt != NULL && ev_timer_exist(g_ssDevKeyPair.pTimeoutEvt)) {
+		ev_unon_timer(g_ssDevKeyPair.pTimeoutEvt);
+	}
+	memset(&g_ssDevKeyPair, 0, sizeof g_ssDevKeyPair);
+#endif
+	pairCtrReset();
+#if ZB_COORDINATOR_ROLE
+	ssOwnCntNotified = FALSE;
+#endif
+
+	if (g_zbNwkCtx.joined && zdo_ssInfoInit() == NV_SUCC) {
+		restored = TRUE;
+	}
+
+	ss_ib.ssTimeoutPeriod = SS_TIMEOUT_PERIOD_MS;
+	if (nv_nwkFrameCountFromFlash(&frameCnt) != NV_SUCC) {
+		frameCnt = 0;
+	}
+	ss_ib.outgoingFrameCounter = frameCnt;
+	ss_ib.prevOutgoingFrameCounter = frameCnt;
+
+	if (restored) {
+		u16 ref;
+
+		ss_devKeyPairInfoGet();
+		if (ssTcKnown()) {
+			tl_zbNwkAddrMapAdd(0x0000, ss_ib.trust_center_address, &ref);
+		}
+		aps_ib.aps_authenticated = 1;
+	} else if (enSecurity) {
+		ssNvPairsClear();
+		ss_ib.devKeyPairNum = 0;
+		ss_ib.securityLevel = 5;
+		ss_ib.secureAllFresh = 1;
+		ss_ib.preConfiguredKeyType = SS_PRECONFIGURED_NOKEY;
+	} else {
+		ss_ib.securityLevel = 0;
+	}
+
+#if ZB_COORDINATOR_ROLE
+	ss_ib.tcPolicy.allowJoins = TRUE;
+	ss_ib.tcPolicy.allowRejoins = (af_nodeDescStackRevisionGet() <= 20);
+#endif
+}
+
+void ss_securityModeSet(ss_securityMode_e m)
+{
+	if (aps_ib.aps_authenticated && ssTcKnown()) {
+		/* Caller error (ss.md 3.2): reported, and the mode is kept. */
+		ZB_EXCEPTION_POST(SYS_EXCEPTTION_ZB_SS_KEY_INDEX);
+		return;
+	}
+	if (m == SS_SEMODE_DISTRIBUTED) {
+		memset(ss_ib.trust_center_address, 0xFF, EXT_ADDR_LEN);
+		ss_ib.tcPolicy.updateTCLKrequired = FALSE;
+	} else {
+		memset(ss_ib.trust_center_address, 0, EXT_ADDR_LEN);
+		ss_ib.tcPolicy.updateTCLKrequired = TRUE;
+	}
+}
+
+bool ss_securityModeIsDistributed(void)
+{
+	return ssAddrIsFF(ss_ib.trust_center_address);
+}
+
+void ss_pubLinkKeySelect(ss_pubLinkKeyOpt_e ks)
+{
+	ssPubLinkKs = ks;
+}
+
+/* TRUE when public link keys may be tried at all (ss.md 3.3). The header gives
+ * a bool, so which of the two keys is permitted is not visible to callers. */
+bool ss_pubLinkKeyChosen(void)
+{
+	return ssPubLinkKs != LINKKEY_PUBLINK_KEY_DIS;
+}
+
+/* ---- network keys (ss.md 4.1) ----------------------------------------- */
+
+void ss_nwkKeyStore(u8 *nwkKey)
+{
+	ss_material_set_t *m = &ss_ib.nwkSecurMaterialSet[0];
+
+	memcpy(m->key, nwkKey, CCM_KEY_SIZE);
+	m->keySeqNum = 0;
+	m->keyType = SS_STANDARD_NETWORK_KEY;
+	memset(&ss_ib.nwkSecurMaterialSet[1], 0, sizeof(ss_material_set_t));
+	ss_ib.activeSecureMaterialIndex = 0;
+	ss_ib.activeKeySeqNum = 0;
+}
+
+void ss_nwkKeyGenerate(u8 *nwkKey)
+{
+	u8 i;
+
+	for (i = 0; i < CCM_KEY_SIZE; i += 2) {
+		zbi_put16(nwkKey + i, zb_random());
+	}
+	ss_nwkKeyStore(nwkKey);
+}
+
+bool ss_keyPreconfigured(void)
+{
+	return !ssKeyIsZero(ss_ib.nwkSecurMaterialSet[ss_ib.activeSecureMaterialIndex].key);
+}
+
+/* Factory-new device only: the caller guarantees it (ss.md 4.1). */
+void zb_preConfigNwkKey(u8 *nwkKey, bool enTransKey)
+{
+	ss_nwkKeyStore(nwkKey);
+	ss_ib.preConfiguredKeyType |= SS_PRECONFIGURED_NWKKEY;
+	if (!enTransKey) {
+		aps_ib.aps_authenticated = 1;
+	}
+}
+
+/* Switches to the alternate network key (ss.md 8.9, 6.2). The neighbours'
+ * expected counters are tied to the key sequence number they were set under
+ * (ss_nwkUnsecure), so they read as 0 after the switch without a walk. */
+void ss_nwkKeySwitch(void)
+{
+	u8 alt = ss_ib.activeSecureMaterialIndex ^ 1;
+
+	if (ssKeyIsZero(ss_ib.nwkSecurMaterialSet[alt].key)) {
+		return;
+	}
+	ss_ib.activeSecureMaterialIndex = alt;
+	ss_ib.activeKeySeqNum = ss_ib.nwkSecurMaterialSet[alt].keySeqNum;
+	if (nv_nwkFrameCountSaveToFlash(ss_ib.outgoingFrameCounter) == NV_SUCC) {
+		ss_ib.prevOutgoingFrameCounter = ss_ib.outgoingFrameCounter;
+	}
+	zdo_ssInfoSaveToFlash();
+}
+
+/* ---- link key pairs (ss.md 4.2) --------------------------------------- */
+
+/* Preference of ss.md 4.2: verified unique, unverified unique, then any
+ * global key. Rank 0 is best; -1 is no match. */
+static int kpRank(const ss_dev_pair_set_t *r, const u8 *addr)
+{
+	if (r->apsLinkKeyType == SS_UNIQUE_LINK_KEY) {
+		if (!ssAddrEq(r->device_address, addr)) {
+			return -1;
+		}
+		if (r->keyAttr == SS_VERIFIED_KEY) {
+			return 0;
+		}
+		if (r->keyAttr == SS_UNVERIFIED_KEY) {
+			return 1;
+		}
+		return -1;
+	}
+	return 2;
+}
+
+u8 ss_devKeyPairFind(addrExt_t extAddr, ss_dev_pair_set_t *keyPair)
+{
+	ss_dev_pair_set_t rec;
+	ss_dev_pair_set_t best;
+	u8 s = 0;
+	u16 i = 0;
+	int bestRank = -1;
+
+	while (kpNext(&s, &i, &rec)) {
+		int r = kpRank(&rec, extAddr);
+
+		if (r >= 0 && (bestRank < 0 || r < bestRank)) {
+			bestRank = r;
+			best = rec;
+			if (r == 0) {
+				break;
+			}
+		}
+	}
+	if (bestRank < 0) {
+		return NV_ITEM_NOT_FOUND;
+	}
+	*keyPair = best;
+	if (best.apsLinkKeyType == SS_UNIQUE_LINK_KEY) {
+		keyPair->incomingFrameCounter = ss_pairCounterGet(extAddr);
+	}
+	return NV_SUCC;
+}
+
+u8 ss_devKeyPairDelete(addrExt_t extAddr)
+{
+	ss_dev_pair_set_t rec;
+	u8 s = 0;
+	u16 i = 0;
+
+	while (kpNext(&s, &i, &rec)) {
+		if (ssAddrEq(rec.device_address, extAddr)) {
+			u8 sts = nv_itemDeleteByIndex(NV_MODULE_KEYPAIR, NV_ITEM_SS_KEY_PAIR, s,
+						      (u16)(i - 1));
+
+			if (sts == NV_SUCC) {
+				if (ss_ib.devKeyPairNum > 0) {
+					ss_ib.devKeyPairNum--;
+				}
+				pairCtrForget(extAddr);
+			}
+			return sts;
+		}
+	}
+	return NV_ITEM_NOT_FOUND;
+}
+
+void ss_devKeyPairSave(ss_dev_pair_set_t *keyPair)
+{
+	ss_dev_pair_set_t rec = *keyPair;
+
+	rec.used = 1;
+	/* Beyond the bound the pair is not saved, so that every stored pair has
+	 * a counter that can be tracked (ss.md 4.2). */
+	if (ss_ib.devKeyPairNum >= ssPairBound()) {
+		return;
+	}
+	if (nv_flashWriteNew(0, NV_MODULE_KEYPAIR, NV_ITEM_SS_KEY_PAIR, sizeof rec, (u8 *)&rec) !=
+	    NV_SUCC) {
+		return;
+	}
+	ss_ib.devKeyPairNum++;
+	if (rec.apsLinkKeyType == SS_UNIQUE_LINK_KEY) {
+		pairCtrAdd(rec.device_address, rec.incomingFrameCounter);
+	}
+}
+
+u16 ss_devKeyPairInfoGet(void)
+{
+	ss_dev_pair_set_t rec;
+	u8 s = 0;
+	u16 i = 0;
+	u16 n = 0;
+
+	while (kpNext(&s, &i, &rec)) {
+		n++;
+	}
+	ss_ib.devKeyPairNum = n;
+	return n;
+}
+
+u16 ss_nodeMacAddrFromdevKeyPair(u16 start_idx, u8 num, u8 *validNum, addrExt_t *nodeMacAddrList)
+{
+	ss_dev_pair_set_t rec;
+	u8 s = 0;
+	u16 i = 0;
+	u16 total = 0;
+
+	*validNum = 0;
+	while (kpNext(&s, &i, &rec)) {
+		if (total >= start_idx && *validNum < num) {
+			memcpy(nodeMacAddrList[*validNum], rec.device_address, EXT_ADDR_LEN);
+			(*validNum)++;
+		}
+		total++;
+	}
+	return total;
+}
+
+/* Incoming counter of the unique pair of addr: RAM value, or the value of the
+ * stored record when the pair is not yet tracked. */
+u32 ss_pairCounterGet(const u8 *addr)
+{
+	ss_pairCtr_t *p = pairCtrFind(addr);
+	ss_dev_pair_set_t rec;
+	u8 s;
+	u16 i;
+
+	if (p != NULL) {
+		return p->counter;
+	}
+	if (kpPosOf(addr, SS_UNIQUE_LINK_KEY, &s, &i, &rec)) {
+		pairCtrAdd(addr, rec.incomingFrameCounter);
+		return rec.incomingFrameCounter;
+	}
+	return 0;
+}
+
+void ss_pairCounterSet(const u8 *addr, u32 value)
+{
+	pairCtrAdd(addr, value);
+}
+
+/* Key for an outgoing frame to partner (ss.md 6.3). */
+bool ss_linkKeyFor(const u8 *partner, u8 *key, bool *unique)
+{
+	ss_dev_pair_set_t pair;
+	addrExt_t addr;
+#if !ZB_COORDINATOR_ROLE
+	ss_dev_pair_set_t *pend;
+#endif
+
+	if (ssAddrIsZero(partner) || ssAddrIsFF(partner)) {
+		return FALSE;
+	}
+	memcpy(addr, partner, EXT_ADDR_LEN);
+#if !ZB_COORDINATOR_ROLE
+	pend = ss_pendingKey(partner);
+	if (pend != NULL) {
+		memcpy(key, pend->linkKey, CCM_KEY_SIZE);
+		*unique = TRUE;
+		return TRUE;
+	}
+#endif
+	if (ss_devKeyPairFind(addr, &pair) == NV_SUCC && ssAddrEq(pair.device_address, partner)) {
+		memcpy(key, pair.linkKey, CCM_KEY_SIZE);
+		*unique = (pair.apsLinkKeyType == SS_UNIQUE_LINK_KEY);
+		return TRUE;
+	}
+	if (ss_securityModeIsDistributed()) {
+		memcpy(key, ss_ib.distributeLinkKey, CCM_KEY_SIZE);
+		*unique = FALSE;
+		return TRUE;
+	}
+#if ZB_COORDINATOR_ROLE
+	/* A unique TC link key means a device without a pair cannot be addressed. */
+	if (ss_ib.tcLinkKeyType == SS_UNIQUE_LINK_KEY) {
+		return FALSE;
+	}
+#endif
+	memcpy(key, ss_ib.tcLinkKey, CCM_KEY_SIZE);
+	*unique = FALSE;
+	return TRUE;
+}
+
+/* ---- keys under negotiation (ss.md 2.4) -------------------------------- */
+
+ss_dev_pair_set_t *ss_pendingKey(const u8 *addr)
+{
+#if ZB_COORDINATOR_ROLE
+	u8 i;
+
+	for (i = 0; i < SS_TC_KEY_PAIR_CACHE_NUM; i++) {
+		if (g_ssTcKeyPair[i].keyPair.used &&
+		    ssAddrEq(g_ssTcKeyPair[i].keyPair.device_address, addr)) {
+			return &g_ssTcKeyPair[i].keyPair;
+		}
+	}
+	return NULL;
+#else
+	if (g_ssDevKeyPair.keyPair.used && ssAddrEq(g_ssDevKeyPair.keyPair.device_address, addr)) {
+		return &g_ssDevKeyPair.keyPair;
+	}
+	return NULL;
+#endif
+}
+
+#if !ZB_COORDINATOR_ROLE
+void ss_pendingKeyDrop(void)
+{
+	if (g_ssDevKeyPair.pTimeoutEvt != NULL && ev_timer_exist(g_ssDevKeyPair.pTimeoutEvt)) {
+		ev_unon_timer(g_ssDevKeyPair.pTimeoutEvt);
+	}
+	memset(&g_ssDevKeyPair, 0, sizeof g_ssDevKeyPair);
+}
+#endif
+
+/* ---- outgoing frame counter (ss.md 4.3) -------------------------------- */
+
+bool ss_frameCounterTake(u32 *counter)
+{
+	if (ss_ib.outgoingFrameCounter == SS_FRAMECOUNT_MAX) {
+		return FALSE;
+	}
+	*counter = ss_ib.outgoingFrameCounter++;
+#if ZB_COORDINATOR_ROLE
+	if (*counter > 0x80000000ul && !ssOwnCntNotified) {
+		ssOwnCntNotified = TRUE;
+		if (zdoAppIndCbLst != NULL && zdoAppIndCbLst->ssTcFrameCntReachedCb != NULL) {
+			zdoAppIndCbLst->ssTcFrameCntReachedCb();
+		}
+	}
+#endif
+	return TRUE;
+}
+
+u32 ss_outgoingFrameCntGet(void)
+{
+	return ss_ib.outgoingFrameCounter;
+}
+
+/* Saves the counter once it has advanced far enough (ss.md 4.3). The BDB
+ * idle state is not visible here, so the save is taken as soon as the
+ * advance reaches the bound minus a margin: that is the earlier of the two
+ * rules, and it keeps the counter on air below the stored value plus 1024. */
+void zdo_ssInfoUpdate(void)
+{
+	u32 cnt = ss_ib.outgoingFrameCounter;
+	u32 advanced;
+
+	if (!g_zbNwkCtx.joined) {
+		return;
+	}
+	advanced = cnt - ss_ib.prevOutgoingFrameCounter;
+	if (advanced == 0 || advanced < SS_UPDATE_FRAMECOUNT_THRES - SS_FRAMECOUNT_SAVE_MARGIN) {
+		return;
+	}
+	if (nv_nwkFrameCountSaveToFlash(cnt) == NV_SUCC) {
+		ss_ib.prevOutgoingFrameCounter = cnt;
+	}
+}
