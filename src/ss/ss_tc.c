@@ -222,7 +222,7 @@ static int updSecondCb(void *data)
 	req.nwkSecure = TRUE;
 	aps_cmdSend(&req);
 	s_updPending = FALSE;
-	return 0;
+	return -1; /* one copy */
 }
 
 static void sendUpdateDevice(const u8 *ext, u16 shortAddr, u8 status)
