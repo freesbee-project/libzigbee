@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Link the sample applications of the open Telink SDK with a stack archive.
+# The SDK checkout is only read; everything is written below OUT.
+#
+#   make -j8 SDK=<tl_zigbee_sdk> TC32=<toolchain> LIBS=<dir with libzb_*.a> OUT=<dir>
+#
+# Objects do not depend on LIBS, so use one OUT/obj for several archives:
+# NAME distinguishes the images (OUT/<app>-<NAME>.bin).
+APPS := sampleGW sampleLight sampleSwitch sampleContactSensor
+NAME ?= new
+CHANNEL_DEFS ?=
+
+ifeq ($(and $(SDK),$(TC32),$(LIBS),$(OUT)),)
+$(error Set SDK, TC32, LIBS and OUT)
+endif
+
+CC := $(TC32)/bin/tc32-elf-gcc
+LD := $(TC32)/bin/tc32-elf-ld
+OBJCOPY := $(TC32)/bin/tc32-elf-objcopy
+
+sampleGW_DEF := COORDINATOR=1 __PROJECT_TL_GW__=1
+sampleGW_LIB := zb_coordinator drivers_8258 firmware_encrypt
+sampleLight_DEF := ROUTER=1 __PROJECT_TL_DIMMABLE_LIGHT__=1
+sampleLight_LIB := zb_router drivers_8258 soft-fp
+sampleSwitch_DEF := END_DEVICE=1 __PROJECT_TL_SWITCH__=1
+sampleSwitch_LIB := zb_ed drivers_8258
+sampleContactSensor_DEF := END_DEVICE=1 __PROJECT_TL_CONTACT_SENSOR__=1
+sampleContactSensor_LIB := zb_ed drivers_8258
+
+COMMON := $(shell cd $(SDK) && find apps/common proj zigbee zbhci platform \
+	\( -name '*.c' -o -name '*.S' \) | grep -vE \
+	'^platform/(chip_(826x|8278|b9|tl)|boot/(826x|8278|b9|tl)|riscv)|b91|b92|tl[37]2')
+
+INC := platform platform/tc32 proj/common proj zigbee/common/includes \
+	zigbee/zbapi zigbee/bdb/includes zigbee/gp zigbee/zcl zigbee/ota \
+	zigbee/wwah zbhci
+CFLAGS := -O2 -ffunction-sections -fdata-sections -fpack-struct -fshort-enums \
+	-finline-small-functions -std=gnu99 -fshort-wchar -fms-extensions -w \
+	-DMCU_CORE_8258=1 $(CHANNEL_DEFS)
+
+all: $(APPS:%=$(OUT)/%-$(NAME).bin)
+
+define APP
+$(1)_SRC := $(COMMON) $$(shell cd $(SDK) && find apps/$(1) -name '*.c')
+$(1)_OBJ := $$(addprefix $(OUT)/obj/$(1)/,$$(addsuffix .o,$$($(1)_SRC)))
+$(1)_FLAGS := $(CFLAGS) $$(addprefix -D,$$($(1)_DEF)) \
+	-I$(SDK)/apps/common -I$(SDK)/apps/$(1) $(addprefix -I$(SDK)/,$(INC))
+
+$(OUT)/obj/$(1)/%.c.o: $(SDK)/%.c
+	@mkdir -p $$(@D)
+	@$(CC) $$($(1)_FLAGS) -c $$< -o $$@
+$(OUT)/obj/$(1)/%.S.o: $(SDK)/%.S
+	@mkdir -p $$(@D)
+	@$(CC) $$($(1)_FLAGS) -DMCU_STARTUP_8258=1 -c $$< -o $$@
+
+$(OUT)/$(1)-$(NAME).elf: $$($(1)_OBJ) $(wildcard $(LIBS)/libzb_*.a)
+	@$(LD) --gc-sections -T $(SDK)/platform/boot/8258/boot_8258.link -Map $$@.map \
+		-L$(LIBS) -L$(SDK)/platform/lib -L$(SDK)/platform/tc32 -o $$@ \
+		$$($(1)_OBJ) $$(addprefix -l,$$($(1)_LIB)) \
+		$$$$($(CC) -print-libgcc-file-name)
+endef
+$(foreach a,$(APPS),$(eval $(call APP,$(a))))
+
+%.bin: %.elf
+	@$(OBJCOPY) -O binary $< $@
+	@echo $@
+
+.SECONDARY:
+.PHONY: all

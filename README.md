@@ -1,0 +1,29 @@
+# libzigbee
+
+A clean-room implementation of the Zigbee stack libraries that the open Telink
+Zigbee SDK links against: MAC, NWK, APS, security, ZDO, BDB base and Green Power
+stubs. The output is three archives: `libzb_ed.a`, `libzb_router.a` and
+`libzb_coordinator.a`.
+
+Status: specifications in progress; no stack code yet.
+
+## Build
+
+    cmake -S . -B build -DTOOLCHAIN_PREFIX=<tc32 toolchain>
+    cmake --build build -j
+
+## Test
+
+    scripts/check_exports.sh <toolchain>/bin/tc32-elf-nm build
+
+    # Link the SDK samples with the archives, then run them in mcuemu
+    make -j8 -f tests/sdk_apps/Makefile SDK=<tl_zigbee_sdk> TC32=<toolchain> \
+        LIBS=$PWD/build NAME=new OUT=<dir>
+    tests/emulator/run.py --emulator <mcuemu> --images <dir> --out <dir>/emu \
+        --pair new:new
+
+Build the samples a second time with `LIBS=<sdk>/zigbee/lib/tc32 NAME=vendor`
+to run mixed networks (`--pair new:vendor --pair vendor:new`). `run.py` needs
+`tshark`.
+
+See `AGENTS.md` for the clean-room rules.
