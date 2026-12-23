@@ -241,8 +241,14 @@ void nwk_leaveCmd(nwk_rx_t *rx, const nwkCmd_t *cmd)
 		return;
 	}
 
-	/* Indication: ZDO removes the device. */
+	/* Indication: ZDO removes the device. An end device whose parent leaves
+	 * is told about itself: no address (R22 3.6.1.10.3). */
 	tl_zbExtAddrByIdx(e->addrmapIdx, ext);
+#if ZB_ED_ROLE
+	if (fromParent) {
+		memset(ext, 0, sizeof ext);
+	}
+#endif
 	memcpy(ind.deviceAddr, ext, EXT_ADDR_LEN);
 	ind.rejoin = rejoin;
 	memcpy(rx->buf->buf, &ind, sizeof ind);

@@ -307,6 +307,22 @@ void zdo_nlmeLeaveInd(void *buf)
 
 	memcpy(&ind, b->buf, sizeof ind);
 	memcpy(ext, ind.deviceAddr, EXT_ADDR_LEN);
+#if ZB_ED_ROLE
+	if (ZB_IS_64BIT_ADDR_ZERO(ext)) {
+		/* The parent left. The application is told first; then, unless
+		 * it started something itself, another parent is looked for. */
+		if (zdoAppIndCbLst != NULL && zdoAppIndCbLst->zdpLeaveIndCb != NULL) {
+			zdoAppIndCbLst->zdpLeaveIndCb(&ind);
+		}
+		zb_buf_free(b);
+		zdo_pollStop();
+		if (ownChannelMask() != 0) {
+			(void)zdo_nwkRejoinStart(ownChannelMask(),
+						 zdo_cfg_attributes.config_nwk_scan_duration);
+		}
+		return;
+	}
+#endif
 #if ZB_ROUTER_ROLE && !ZB_COORDINATOR_ROLE
 	{
 		u16 shortAddr = 0;
