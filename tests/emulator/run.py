@@ -12,6 +12,9 @@ A pair is <coordinator build>:<node build>. A node build whose name ends in
 -probe (tests/sdk_apps, PROBE=1) must also answer a request to itself, leave,
 and join again. A node that associates more often than its scenario needs fails.
 
+--chain <coordinator>:<router>:<node> puts the router between two nodes that do not
+hear each other. The node must join through it and talk to the coordinator.
+
 --start moves the start of the node and may be repeated: the seed of the
 emulator does not change a run, the moment of the start does.
 """
@@ -25,7 +28,7 @@ import sys
 NODES = {"router": "sampleLight", "switch": "sampleSwitch", "contact": "sampleContactSensor"}
 TC_LINK_KEY = "5a:69:67:42:65:65:41:6c:6c:69:61:6e:63:65:30:39"
 FIELDS = ["frame.time_relative", "wpan.src16", "wpan.dst16", "wpan.cmd", "wpan.assoc.status", "wpan.seq_no",
-          "zbee_nwk.src", "zbee_nwk.dst", "zbee_nwk.cmd.id", "zbee_aps.cmd.id",
+          "zbee_nwk.src", "zbee_nwk.dst", "zbee_nwk.cmd.id", "zbee_nwk.security", "zbee_aps.cmd.id",
           "zbee_aps.cluster", "zbee_aps.zdp_cluster", "_ws.col.info"]
 
 MCU = """  - id: {id}
@@ -63,6 +66,30 @@ def associations(fr):
                 if num(f["wpan.cmd"]) == 2 and num(f["wpan.assoc.status"]) == 0})
 
 
+def commands_secured(fr):
+    """No NWK command in the clear, except rejoin request and response."""
+    return not any(num(f["zbee_nwk.cmd.id"]) not in (None, 6, 7) and
+                   f["zbee_nwk.security"] in ("0", "False") for f in fr)
+
+
+def check_chain(fr):
+    """The second device that announces itself talks to the coordinator and back."""
+    nodes = []
+    got = dict.fromkeys(["router_joined", "node_joined", "to_coordinator", "from_coordinator"], False)
+    for f in fr:
+        src, dst = f["zbee_nwk.src"], f["zbee_nwk.dst"]
+        if num(f["zbee_aps.zdp_cluster"]) == 0x0013 and src not in nodes:
+            nodes.append(src)
+            continue
+        aps = f["zbee_aps.zdp_cluster"] or f["zbee_aps.cluster"] or f["zbee_aps.cmd.id"]
+        if len(nodes) > 1 and aps:
+            got["to_coordinator"] |= src == nodes[1] and num(dst) == 0
+            got["from_coordinator"] |= dst == nodes[1] and num(src) == 0
+    got["router_joined"] = len(nodes) > 0
+    got["node_joined"] = len(nodes) == 2
+    return got
+
+
 def check(fr, probe=False):
     """Milestones of an association join under centralized security."""
     node = None
@@ -90,27 +117,48 @@ def check(fr, probe=False):
     return got
 
 
-def run(args, coord, build, role, start):
-    d = args.out / ("%s-%s-%s-%s" % (coord, build, role, start))
+def simulate(args, name, exponent, mcus, seconds):
+    d = args.out / name
     d.mkdir(parents=True, exist_ok=True)
-    img = args.images.resolve()
     (d / "s.yaml").write_text(
         "version: 1\nworld:\n  seed: %d\n  radio:\n    - {id: air0, model: log_distance, "
-        "reference_loss_db: 40, path_loss_exponent: 2.5}\ndevices:\n" % args.seed
-        + MCU.format(id="c", fw=img / ("sampleGW-%s.bin" % coord), start="0s", x=0)
-        + MCU.format(id="n", fw=img / ("%s-%s.bin" % (NODES[role], build)), start=start, x=4)
-        + 'attach:\n  - {endpoint: air0, sink: "pcap:air.pcap"}\n')
+        "reference_loss_db: 40, path_loss_exponent: %s}\ndevices:\n" % (args.seed, exponent)
+        + "".join(mcus) + 'attach:\n  - {endpoint: air0, sink: "pcap:air.pcap"}\n')
     with open(d / "log", "w") as log:
-        rc = subprocess.run([str(args.emulator), "sim", "s.yaml", "--for", args.time], cwd=d,
+        rc = subprocess.run([str(args.emulator), "sim", "s.yaml", "--for", seconds], cwd=d,
                             stdout=log, stderr=subprocess.STDOUT, timeout=args.timeout).returncode
     fr = frames(d / "air.pcap")
     with open(d / "air.txt", "w") as out:
         for f in fr:
             out.write("  ".join(f[k] or "-" for k in FIELDS) + "\n")
+    return rc, fr
+
+
+def run(args, coord, build, role, start):
+    img = args.images.resolve()
+    name = "%s-%s-%s-%s" % (coord, build, role, start)
+    rc, fr = simulate(args, name, 2.5, [
+        MCU.format(id="c", fw=img / ("sampleGW-%s.bin" % coord), start="0s", x=0),
+        MCU.format(id="n", fw=img / ("%s-%s.bin" % (NODES[role], build)), start=start, x=4)], args.time)
     probe = build.endswith("-probe")
     got = check(fr, probe)
     got["no_extra_association"] = associations(fr) <= (2 if probe else 1)
-    return d.name, rc, len(fr), got
+    got["commands_secured"] = commands_secured(fr)
+    return name, rc, len(fr), got
+
+
+def run_chain(args, coord, router, build, role):
+    """The path loss lets a frame through 2.5 m (-70 dBm) but not 5 m (-100 dBm)."""
+    img = args.images.resolve()
+    name = "chain-%s-%s-%s-%s" % (coord, router, build, role)
+    rc, fr = simulate(args, name, 10, [
+        MCU.format(id="c", fw=img / ("sampleGW-%s.bin" % coord), start="0s", x=0),
+        MCU.format(id="r", fw=img / ("sampleLight-%s.bin" % router), start="7s", x=2.5),
+        MCU.format(id="n", fw=img / ("%s-%s.bin" % (NODES[role], build)), start="15s", x=5)],
+        args.chain_time)
+    got = check_chain(fr)
+    got["commands_secured"] = commands_secured(fr)
+    return name, rc, len(fr), got
 
 
 def main():
@@ -118,7 +166,9 @@ def main():
     p.add_argument("--emulator", type=pathlib.Path, required=True)
     p.add_argument("--images", type=pathlib.Path, required=True)
     p.add_argument("--out", type=pathlib.Path, required=True)
-    p.add_argument("--pair", action="append", required=True)
+    p.add_argument("--pair", action="append", default=[])
+    p.add_argument("--chain", action="append", default=[])
+    p.add_argument("--chain-time", default="30s")
     p.add_argument("--role", action="append", choices=NODES)
     p.add_argument("--start", action="append", help="start of the node, default 7s")
     p.add_argument("--time", default="25s")
@@ -128,9 +178,13 @@ def main():
     args.emulator = args.emulator.resolve()
     jobs = [(*pair.split(":"), role, start) for pair in args.pair for role in args.role or NODES
             for start in args.start or ["7s"]]
+    jobs = [(run, j) for j in jobs]
+    jobs += [(run_chain, (*c.split(":"), role)) for c in args.chain for role in args.role or NODES
+             # Equal images have equal IEEE addresses.
+             if role != "router" or c.split(":")[1] != c.split(":")[2]]
     bad = 0
     with cf.ThreadPoolExecutor(max(1, (os.cpu_count() or 4) // 2)) as pool:
-        futures = {pool.submit(run, args, *j): j for j in jobs}
+        futures = {pool.submit(f, args, *j): j for f, j in jobs}
         for fut in cf.as_completed(futures):
             try:
                 name, rc, count, got = fut.result()
