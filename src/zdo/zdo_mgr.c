@@ -47,8 +47,7 @@ static u8 proc;           /* mgr_proc_t */
 static u8 inFlight;       /* INFL_* */
 static bool procRejoined; /* the start is a rejoin or direct join */
 
-static ev_timer_event_t keyTmr;  /* network key wait */
-static ev_timer_event_t pollTmr; /* first ED poll after a join */
+static ev_timer_event_t keyTmr;  /* network key wait */ /* first ED poll after a join */
 static ev_timer_event_t discTmr; /* spacing of discovery scans, retries */
 static ev_timer_event_t rbTmr;   /* rejoin with back off schedule */
 
@@ -156,17 +155,6 @@ static int keyCb(void *data)
 	return -1;
 }
 
-#if ZB_ED_ROLE
-static int pollCb(void *data)
-{
-	(void)data;
-	if (g_zbNwkCtx.joined) {
-		zdo_pollStart(zdo_af_get_syn_rate());
-	}
-	return -1;
-}
-#endif
-
 /* The result of a start procedure (zdo.md 4.8). Ends the procedure: exactly
  * one call of the application callback. */
 static void startDone(u8 status)
@@ -176,7 +164,6 @@ static void startDone(u8 status)
 	bool rejoined = procRejoined;
 
 	tmStop(&keyTmr);
-	tmStop(&pollTmr);
 	tmStop(&rbTmr);
 	proc = PROC_NONE;
 	procRejoined = FALSE;
@@ -249,8 +236,10 @@ static void joinOk(bool assoc, bool direct)
 {
 	procRejoined = !assoc;
 #if ZB_ED_ROLE
-	if (!direct) {
-		tmStart(&pollTmr, pollCb, MGR_POLL_FIRST_MS);
+	/* The key is fetched by polling while the device does not yet count as
+	 * joined (zdo.md 4.8). */
+	if (!direct && !g_zbMacPib.rxOnWhenIdle) {
+		zdo_pollStart(MGR_POLL_FIRST_MS);
 	}
 #endif
 	if (direct) {
@@ -289,6 +278,7 @@ static bool joinPost(u8 method, u32 chans, u8 dur, const u8 *extPan, bool secure
 	req.scanChannels = chans;
 	req.rejoinNwk = method;
 	req.scanDuration = dur;
+	*(u8 *)&g_zbNIB.capabilityInfo = af_nodeMacCapabilityGet();
 	req.capabilityInfo = g_zbNIB.capabilityInfo;
 	req.securityEnabled = secure;
 	memcpy(buf->buf, &req, sizeof req);
@@ -908,7 +898,6 @@ void zdo_ssRejoinNeeded(void)
 void zdo_mgrAbort(void)
 {
 	tmStop(&keyTmr);
-	tmStop(&pollTmr);
 	tmStop(&discTmr);
 	tmStop(&rbTmr);
 	disc.active = FALSE;
