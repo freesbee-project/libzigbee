@@ -51,9 +51,12 @@ static ev_timer_event_t keyTmr; /* network key wait */ /* first ED poll after a 
 static ev_timer_event_t discTmr;                       /* spacing of discovery scans, retries */
 static ev_timer_event_t rbTmr;                         /* rejoin with back off schedule */
 
-/* Timer whose callback is running. Its own timer is not stopped from inside
- * it; the callback returns -1, which ends it. */
+/* Timer whose callback is running, and the period it was started again with
+ * from there (0: none). The list is not touched for that timer: what the
+ * callback returns decides, and a negative value would remove a timer that was
+ * started again. */
 static ev_timer_event_t *firing;
+static u32 firingNext;
 
 static struct {
 	bool active;
@@ -108,19 +111,40 @@ static const u8 *rejoinExtPan(void)
 
 static void tmStart(ev_timer_event_t *t, ev_timer_callback_t cb, u32 ms)
 {
+	t->cb = cb;
+	t->data = NULL;
+	if (t == firing) {
+		firingNext = ms != 0 ? ms : 1;
+		return;
+	}
 	if (ev_timer_exist(t)) {
 		ev_unon_timer(t);
 	}
-	t->cb = cb;
-	t->data = NULL;
 	ev_on_timer(t, ms);
 }
 
 static void tmStop(ev_timer_event_t *t)
 {
-	if (t != firing && ev_timer_exist(t)) {
+	if (t == firing) {
+		firingNext = 0;
+	} else if (ev_timer_exist(t)) {
 		ev_unon_timer(t);
 	}
+}
+
+static void tmEnter(ev_timer_event_t *t)
+{
+	firing = t;
+	firingNext = 0;
+}
+
+/* The return value of the callback. */
+static int tmLeave(void)
+{
+	int r = firingNext != 0 ? (int)firingNext : -1;
+
+	firing = NULL;
+	return r;
 }
 
 /* Hand an NLME request to NWK. The buffer stays the caller's on FALSE. */
@@ -145,14 +169,13 @@ static void startDone(u8 status);
 static int keyCb(void *data)
 {
 	(void)data;
-	firing = &keyTmr;
+	tmEnter(&keyTmr);
 	if (proc == PROC_KEYWAIT) {
 		tl_zbNwkAddrMapInit();
 		tl_zbNeighborTableInit();
 		startDone(ZDO_NOT_AUTHORIZED);
 	}
-	firing = NULL;
-	return -1;
+	return tmLeave();
 }
 
 /* The result of a start procedure (zdo.md 4.8). Ends the procedure: exactly
@@ -332,12 +355,11 @@ static void discFinish(void)
 static int discTimerCb(void *data)
 {
 	(void)data;
-	firing = &discTmr;
+	tmEnter(&discTmr);
 	if (disc.active && !discTry()) {
 		tmStart(&discTmr, discTimerCb, MGR_RETRY_MS);
 	}
-	firing = NULL;
-	return -1;
+	return tmLeave();
 }
 
 void zdo_nlmeDiscoveryCnf(void *buf)
@@ -773,28 +795,25 @@ static void rbFastStart(void)
 static int rbAttemptCb(void *data)
 {
 	(void)data;
-	firing = &rbTmr;
+	tmEnter(&rbTmr);
 	rbAttempt();
-	firing = NULL;
-	return -1;
+	return tmLeave();
 }
 
 static int rbPhaseCb(void *data)
 {
 	(void)data;
-	firing = &rbTmr;
+	tmEnter(&rbTmr);
 	rbPhaseEnd();
-	firing = NULL;
-	return -1;
+	return tmLeave();
 }
 
 static int rbBackoffCb(void *data)
 {
 	(void)data;
-	firing = &rbTmr;
+	tmEnter(&rbTmr);
 	rbFastStart();
-	firing = NULL;
-	return -1;
+	return tmLeave();
 }
 
 zdo_status_t zdo_nwkRejoinWithBackOff(u32 scanChannels, u8 scanDuration)
@@ -821,7 +840,7 @@ zdo_status_t zdo_nwkRejoinWithBackOff(u32 scanChannels, u8 scanDuration)
 
 	jitter = zb_random() % MGR_JITTER_MS;
 	if (jitter == 0) {
-		rbBackoffCb(NULL);
+		rbFastStart();
 	} else {
 		tmStart(&rbTmr, rbBackoffCb, jitter);
 	}
