@@ -500,7 +500,9 @@ bool ss_apsUnsecure(u8 *apdu, u8 hdrLen, u8 *len, u16 srcShort, u8 *auxLen, ss_a
 	/* Public link keys of ss.md 3.3: only before authentication, and only
 	 * when ss_pubLinkKeySelect permits them. A verified one becomes the TC
 	 * link key or the distributed one, and reserved records which. */
-	if (!aps_ib.aps_authenticated && ss_pubLinkKeyChosen()) {
+	/* Not after a Trust Center rejoin, which also clears the
+	 * authentication: the device has its keys then (ss.md 3.3). */
+	if (!aps_ib.aps_authenticated && is_device_factory_new() && ss_pubLinkKeyChosen()) {
 		if (ss_securityModeIsDistributed()) {
 			r = apsTry(linkKeyDistributedMaster, keyId, FALSE, 0, counter, srcExt, sc5,
 				   apdu, aadLen, payload, (u8)payloadLen, mic);
