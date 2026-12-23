@@ -110,6 +110,11 @@ void zdo_pollStart(u32 periodMs)
 #endif
 }
 
+u32 zdo_pollPeriod(void)
+{
+	return ev_timer_exist(&pollEvt) ? pollEvt.period : 0;
+}
+
 void zdo_pollStop(void)
 {
 	/* Harmless when polling is not running. */
@@ -379,6 +384,11 @@ void zdo_nlmeStatusInd(void *buf)
 		}
 		break;
 #if ZB_ROUTER_ROLE
+	case NWK_COMMAND_STATUS_ADDRESS_CONFLICT:
+		/* NWK reads the address from the buffer and frees it. */
+		zbi_put16(b->buf, ind.nwkAddr);
+		tl_zbNwkStatusAddrConflictInd(b);
+		return;
 	case NWK_COMMAND_STATUS_PAN_IDENTIFIER_UPDATE:
 		zb_info_save(NULL);
 		break;
