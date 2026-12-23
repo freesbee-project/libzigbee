@@ -10,6 +10,10 @@
 APPS := sampleGW sampleLight sampleSwitch sampleContactSensor
 NAME ?= new
 CHANNEL_DEFS ?=
+# PROBE=1 links probe.c in; give such images a NAME that ends in -probe.
+PROBE ?=
+PROBE_SRC := $(dir $(lastword $(MAKEFILE_LIST)))probe.c
+PROBE_LD := $(if $(PROBE),--wrap=zdo_init --wrap=zdo_ssInfoSaveToFlash)
 
 ifeq ($(and $(SDK),$(TC32),$(LIBS),$(OUT)),)
 $(error Set SDK, TC32, LIBS and OUT)
@@ -54,10 +58,14 @@ $(OUT)/obj/$(1)/%.S.o: $(SDK)/%.S
 	@mkdir -p $$(@D)
 	@$(CC) $$($(1)_FLAGS) -DMCU_STARTUP_8258=1 -c $$< -o $$@
 
-$(OUT)/$(1)-$(NAME).elf: $$($(1)_OBJ) $(wildcard $(LIBS)/libzb_*.a)
-	@$(LD) --gc-sections -T $(SDK)/platform/boot/8258/boot_8258.link -Map $$@.map \
+$(OUT)/obj/$(1)/probe.o: $(PROBE_SRC)
+	@mkdir -p $$(@D)
+	@$(CC) $$($(1)_FLAGS) -c $$< -o $$@
+
+$(OUT)/$(1)-$(NAME).elf: $$($(1)_OBJ) $(if $(PROBE),$(OUT)/obj/$(1)/probe.o) $(wildcard $(LIBS)/libzb_*.a)
+	@$(LD) --gc-sections $(PROBE_LD) -T $(SDK)/platform/boot/8258/boot_8258.link -Map $$@.map \
 		-L$(LIBS) -L$(SDK)/platform/lib -L$(SDK)/platform/tc32 -o $$@ \
-		$$($(1)_OBJ) $$(addprefix -l,$$($(1)_LIB)) \
+		$$($(1)_OBJ) $(if $(PROBE),$(OUT)/obj/$(1)/probe.o) $$(addprefix -l,$$($(1)_LIB)) \
 		$$$$($(CC) -print-libgcc-file-name)
 endef
 $(foreach a,$(APPS),$(eval $(call APP,$(a))))
