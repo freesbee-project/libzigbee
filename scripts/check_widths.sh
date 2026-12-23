@@ -32,38 +32,51 @@ for d in src/*/; do
 	[ "$d" = src/sdk/ ] || stack+=(-I"${d%/}")
 done
 
-status=0
-for target in "64 x86_64-unknown-linux-elf src/sdk" "16 msp430-elf $tmp/sdk16"; do
-	read -r bits triple sdk <<< "$target"
-	inc=(-isystem "$tmp/libc" -isystem "$sdk/apps/sampleContactSensor")
+# One role on one target. Prints its result; the diagnostics go to log.<name>.
+check()
+{
+	local bits=$1 triple=$2 sdk=$3 name=$4 ed=$5 router=$6 coord=$7 def=$8
+	local inc=(-isystem "$tmp/libc" -isystem "$sdk/apps/sampleContactSensor")
+	local d f bad=0
+
 	for d in proj proj/common proj/os proj/drivers platform platform/chip_8258 \
 		platform/services/b85m zigbee/common/includes zigbee/aps zigbee/af \
 		zigbee/bdb/includes zigbee/gp zigbee/mac/includes zigbee/nwk/includes \
 		zigbee/ss zigbee/zcl zigbee/zcl/zll_commissioning zigbee/zdo zigbee/zbapi; do
 		inc+=(-isystem "$sdk/$d")
 	done
+	for f in src/*/*.c; do
+		case $f in src/sdk/*) continue ;; esac
+		"$CLANG" --target="$triple" -ffreestanding -fsyntax-only -std=gnu99 \
+			-fpack-struct -fshort-enums -fshort-wchar -fms-extensions \
+			-Werror=incompatible-function-pointer-types \
+			-Werror=int-conversion -Wno-#pragma-messages \
+			-DMCU_CORE_8258=1 -DMCU_STARTUP_8258=1 -DNV_ENABLE=1 \
+			-DSECURITY_ENABLE=1 -DEND_DEVICE="$ed" -DROUTER="$router" \
+			-DCOORDINATOR="$coord" -D"$def"=1 \
+			"${stack[@]}" "${inc[@]}" "$f" 2>> "$tmp/log.$bits.$name" || bad=1
+	done
+	if [ $bad = 0 ]; then
+		echo "$bits-bit $name: ok"
+	else
+		echo "$bits-bit $name: FAILED"
+	fi
+	return $bad
+}
+
+pids=()
+for target in "64 x86_64-unknown-linux-elf src/sdk" "16 msp430-elf $tmp/sdk16"; do
+	read -r bits triple sdk <<< "$target"
 	for role in "ed 1 0 0 ZB_ED_ROLE" "router 0 1 0 ZB_ROUTER_ROLE" \
 		"coordinator 0 0 1 ZB_COORDINATOR_ROLE"; do
 		read -r name ed router coord def <<< "$role"
-		bad=0
-		for f in src/*/*.c; do
-			case $f in src/sdk/*) continue ;; esac
-			"$CLANG" --target="$triple" -ffreestanding -fsyntax-only -std=gnu99 \
-				-fpack-struct -fshort-enums -fshort-wchar -fms-extensions \
-				-Werror=incompatible-function-pointer-types \
-				-Werror=int-conversion -Wno-#pragma-messages \
-				-DMCU_CORE_8258=1 -DMCU_STARTUP_8258=1 -DNV_ENABLE=1 \
-				-DSECURITY_ENABLE=1 -DEND_DEVICE="$ed" -DROUTER="$router" \
-				-DCOORDINATOR="$coord" -D"$def"=1 \
-				"${stack[@]}" "${inc[@]}" "$f" 2>> "$tmp/log" || bad=1
-		done
-		if [ $bad = 0 ]; then
-			echo "$bits-bit $name: ok"
-		else
-			echo "$bits-bit $name: FAILED"
-			status=1
-		fi
+		check "$bits" "$triple" "$sdk" "$name" "$ed" "$router" "$coord" "$def" &
+		pids+=($!)
 	done
 done
-grep -E "(error|warning):" "$tmp/log" | sed "s#$tmp/##" | sort -u
+status=0
+for pid in "${pids[@]}"; do
+	wait "$pid" || status=1
+done
+grep -E "(error|warning):" -h "$tmp"/log.* | sed "s#$tmp/##" | sort -u
 exit $status
