@@ -47,6 +47,7 @@ library, the port, the audits, the port notes or a disassembly.
 | `src/nwk/nwk_hdr.c`, `src/nwk/nwk_cmd.c` | subagent (Haiku) of the coordinator | - |
 | `src/nwk/nwk_brc.c`, `src/nwk/nwk_link.c` | subagent (Haiku) of the coordinator | - |
 | `src/nwk/nwk_route.c`, `src/nwk/nwk_pend.c` | subagent (Haiku) of the coordinator | - |
+| `src/nwk/nwk_discovery.c`, `src/nwk/nwk_join.c` | subagent (Haiku) of the coordinator | - |
 
 Hashes of the annex C test vectors were added to
 `scripts/cleanroom/public_keys.txt` after checking that each value occurs in the
