@@ -11,9 +11,9 @@
  * The application's stack_cfg.h derives these from COORDINATOR / ROUTER /
  * END_DEVICE, so CMakeLists.txt does not list ZB_ROUTER_ROLE itself. */
 
-#define ZBI_ADDR_NONE 0xffffu /* no short address / no parent */
+#define ZBI_ADDR_NONE       0xffffu /* no short address / no parent */
 #define ZBI_ADDR_UNASSIGNED 0xfffeu
-#define ZBI_IS_UNICAST(a) ((u16)(a) < 0xfff8u)
+#define ZBI_IS_UNICAST(a)   ((u16)(a) < 0xfff8u)
 
 /* Little-endian access to frames; p need not be aligned. */
 static inline u16 zbi_get16(const u8 *p)

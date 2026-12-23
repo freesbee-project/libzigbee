@@ -91,13 +91,13 @@
 #define NWK_MAX_FRAME 116
 /* Offset in a fresh buffer at which internally built payloads start: leaves
  * room for MAC and NWK headers and the security auxiliary header. */
-#define NWK_TAILROOM SS_MIC_LEN
+#define NWK_TAILROOM  SS_MIC_LEN
 
 /* ---- transmission (nwk_tx.c) ------------------------------------------- */
 
-#define NWK_TXF_SECURE 0x01       /* apply NWK security */
+#define NWK_TXF_SECURE       0x01 /* apply NWK security */
 #define NWK_TXF_SKIP_ROUTING 0x02 /* MAC destination = NWK destination */
-#define NWK_TXF_INDIRECT 0x04     /* wait for a poll, whoever the device is */
+#define NWK_TXF_INDIRECT     0x04 /* wait for a poll, whoever the device is */
 
 /* A frame on its way down. hdr->frameControl describes the header completely
  * except the security bit, which follows NWK_TXF_SECURE. payload points into
@@ -123,8 +123,7 @@ void nwk_unicastSend(nwk_frame_t *f, bool relayed, u16 macSrc);
 /* End of a frame. buf is consumed: turned into the NLDE confirm for an APS
  * handle of an own frame, given to the procedure of an internal handle, or
  * freed. nwkDst and macDst describe the frame. */
-void nwk_txDone(zb_buf_t *buf, u8 handle, u8 status, u16 nwkDst, u16 macDst,
-		bool own);
+void nwk_txDone(zb_buf_t *buf, u8 handle, u8 status, u16 nwkDst, u16 macDst, bool own);
 /* NLDE-DATA.confirm without a transmission; consumes buf. An internal handle
  * frees it (nwk-frames.md 4.1). */
 void nwk_dataConfirm(zb_buf_t *buf, u8 handle, u8 status);
@@ -142,8 +141,7 @@ u8 nwk_cmdBuild(u8 *p, const nwkCmd_t *cmd);
 void nwk_cmdHdrInit(nwk_hdr_t *h, u16 dst, u8 radius, const u8 *dstIeee);
 /* Allocate a frame for cmd with header h: secure follows nwk-frames.md 2
  * unless forced off. FALSE without a buffer. */
-bool nwk_cmdFrame(nwk_frame_t *f, const nwk_hdr_t *h, const nwkCmd_t *cmd,
-		  u8 handle);
+bool nwk_cmdFrame(nwk_frame_t *f, const nwk_hdr_t *h, const nwkCmd_t *cmd, u8 handle);
 bool nwk_securityInUse(void); /* level, secAllFrames and a key */
 u8 nwk_nextSeq(void);
 u8 nwk_maxRadius(void); /* 2 * maxDepth */
@@ -173,10 +171,10 @@ void nwk_dataIndicate(nwk_rx_t *rx);
 /* Act on a command addressed to this device; consumes rx->buf. */
 void nwk_cmdDispatch(nwk_rx_t *rx);
 /* The procedures behind nwk_cmdDispatch. Each consumes rx->buf. */
-void nwk_leaveCmd(nwk_rx_t *rx, const nwkCmd_t *cmd);        /* nwk_leave.c */
-void nwk_rejoinRspCmd(nwk_rx_t *rx, const nwkCmd_t *cmd);    /* nwk_join.c */
-void nwk_statusCmd(nwk_rx_t *rx, const nwkCmd_t *cmd);       /* nwk.c (ED), nwk_route.c */
-void nwk_updateCmd(nwk_rx_t *rx, const nwkCmd_t *cmd);       /* nwk_conflict.c */
+void nwk_leaveCmd(nwk_rx_t *rx, const nwkCmd_t *cmd);     /* nwk_leave.c */
+void nwk_rejoinRspCmd(nwk_rx_t *rx, const nwkCmd_t *cmd); /* nwk_join.c */
+void nwk_statusCmd(nwk_rx_t *rx, const nwkCmd_t *cmd);    /* nwk.c (ED), nwk_route.c */
+void nwk_updateCmd(nwk_rx_t *rx, const nwkCmd_t *cmd);    /* nwk_conflict.c */
 #if ZB_ROUTER_ROLE
 void nwk_routeReqCmd(nwk_rx_t *rx, const nwkCmd_t *cmd);     /* nwk_route.c */
 void nwk_routeReplyCmd(nwk_rx_t *rx, const nwkCmd_t *cmd);   /* nwk_route.c */
@@ -227,13 +225,13 @@ void nwk_discScanCnf(zb_buf_t *buf);      /* nwk_discovery.c */
 void nwk_joinScanCnf(zb_buf_t *buf);      /* nwk_join.c: rejoin, orphan */
 void nwk_formationScanCnf(zb_buf_t *buf); /* nwk_formation.c */
 void nwk_formationStartCnf(zb_buf_t *buf);
-void nwk_panIdStartCnf(zb_buf_t *buf);    /* nwk_conflict.c */
+void nwk_panIdStartCnf(zb_buf_t *buf); /* nwk_conflict.c */
 
 /* nwk_txDone() for internal handles. Each takes over buf. */
-void nwk_rejoinReqDone(zb_buf_t *buf, u8 status);             /* nwk_join.c */
+void nwk_rejoinReqDone(zb_buf_t *buf, u8 status);                    /* nwk_join.c */
 void nwk_leaveDone(zb_buf_t *buf, u8 handle, u8 status, u16 nwkDst); /* nwk_leave.c */
-void nwk_edTimeoutReqDone(zb_buf_t *buf, u8 status);          /* nwk_enddev.c */
-void nwk_updateDone(zb_buf_t *buf, u8 status);                /* nwk_conflict.c */
+void nwk_edTimeoutReqDone(zb_buf_t *buf, u8 status);                 /* nwk_enddev.c */
+void nwk_updateDone(zb_buf_t *buf, u8 status);                       /* nwk_conflict.c */
 #if ZB_ROUTER_ROLE
 void nwk_rejoinRspDone(zb_buf_t *buf, u8 status, u16 nwkDst); /* nwk_parent.c */
 #endif
@@ -241,8 +239,8 @@ void nwk_rejoinRspDone(zb_buf_t *buf, u8 status, u16 nwkDst); /* nwk_parent.c */
 /* Abort whatever runs and stop the timers (reset, leave). */
 void nwk_joinAbort(void);
 #if ZB_ED_ROLE
-void nwk_autoPollStart(void); /* after own data, sleepy device */
-void nwk_pollNow(void);       /* frame pending */
+void nwk_autoPollStart(void);    /* after own data, sleepy device */
+void nwk_pollNow(void);          /* frame pending */
 void nwk_parentLinkFailed(void); /* status indication 0x09 */
 #endif
 
@@ -257,8 +255,7 @@ u16 nwk_routeNextHop(nwk_frame_t *f, bool relayed, u16 macSrc);
 /* Start a discovery for dst unless one runs. FALSE: no table space. */
 bool nwk_routeDiscover(u16 dst, bool group);
 /* MAC result of a unicast to neighbour nextHop (nwk-frames.md 5.3). */
-void nwk_routeTxResult(u16 nwkSrc, u16 nwkDst, u16 nextHop, u8 status,
-		       bool sourceRouted);
+void nwk_routeTxResult(u16 nwkSrc, u16 nwkDst, u16 nextHop, u8 status, bool sourceRouted);
 /* A neighbour went stale: drop routes to or through it. */
 void nwk_routeNeighborStale(u16 shortAddr);
 /* A source routed frame from src arrived (nwk-routing.md 5.4). */
@@ -278,7 +275,7 @@ void nwk_pendSecondTick(void);
 /* ---- others ------------------------------------------------------------ */
 void nwk_linkAgeOrSend(void);
 void nwk_permitJoinClose(void);
-void nwk_parentSecondTick(void); /* child timeouts */
+void nwk_parentSecondTick(void);        /* child timeouts */
 void nwk_childKeepalive(u16 shortAddr); /* data poll of a child */
 /* A beacon with our PAN id and another extended PAN id. */
 void nwk_panIdBeacon(u16 panId, const u8 *extPanId);

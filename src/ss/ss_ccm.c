@@ -9,8 +9,8 @@
 #include "drv_security.h"
 #include "ss_hash.h"
 
-#define CCM_BLOCK 16
-#define CCM_NONCE_LEN 13 /* 15 - L */
+#define CCM_BLOCK     16
+#define CCM_NONCE_LEN 13   /* 15 - L */
 #define CCM_FLAGS_CTR 0x01 /* Reserved 0, Adata 0, M 0, L-1 = 1 */
 
 /* Octets of the input transformation that fit one block. */
@@ -58,8 +58,7 @@ static void ccmMacPad(ccm_mac_t *s)
 
 /* Tag T over AuthData built from aStr and the plain mStr (A.2.1, A.2.2).
  * Only the first M octets of mac are meaningful. */
-static void ccmMac(u8 *key, u8 M, u8 *iv, u8 *mStr, u16 mStrLen, u8 *aStr,
-		   u8 aStrLen, u8 *mac)
+static void ccmMac(u8 *key, u8 M, u8 *iv, u8 *mStr, u16 mStrLen, u8 *aStr, u8 aStrLen, u8 *mac)
 {
 	ccm_mac_t s;
 	u8 i;
@@ -72,8 +71,7 @@ static void ccmMac(u8 *key, u8 M, u8 *iv, u8 *mStr, u16 mStrLen, u8 *aStr,
 	s.fill = 0;
 
 	/* B0 = Flags || N || l(m), two octets for l(m). */
-	ccmMacPut(&s, (u8)((aStrLen ? 0x40 : 0) | ((M ? (M - 2) / 2 : 0) << 3) |
-			   (2 - 1)));
+	ccmMacPut(&s, (u8)((aStrLen ? 0x40 : 0) | ((M ? (M - 2) / 2 : 0) << 3) | (2 - 1)));
 	for (i = 0; i < CCM_NONCE_LEN; i++) {
 		ccmMacPut(&s, iv[i]);
 	}
@@ -138,8 +136,7 @@ static void ccmCtr(u8 *key, u8 M, u8 *iv, u8 *mStr, u16 mStrLen, u8 *tag)
 	}
 }
 
-u8 aes_ccmAuthTran(u8 M, u8 *key, u8 *iv, u8 *mStr, u16 mStrLen, u8 *aStr,
-		   u8 aStrLen, u8 *result)
+u8 aes_ccmAuthTran(u8 M, u8 *key, u8 *iv, u8 *mStr, u16 mStrLen, u8 *aStr, u8 aStrLen, u8 *result)
 {
 	u8 mac[CCM_BLOCK];
 	u8 i;
@@ -154,8 +151,7 @@ u8 aes_ccmAuthTran(u8 M, u8 *key, u8 *iv, u8 *mStr, u16 mStrLen, u8 *aStr,
 	return 0;
 }
 
-u8 aes_ccmEncTran(u8 M, u8 *key, u8 *iv, u8 *mStr, u16 mStrLen, u8 *aStr,
-		  u8 aStrLen, u8 *result)
+u8 aes_ccmEncTran(u8 M, u8 *key, u8 *iv, u8 *mStr, u16 mStrLen, u8 *aStr, u8 aStrLen, u8 *result)
 {
 	if (!ccmMicValid(M)) {
 		return 0xFF;
@@ -165,8 +161,7 @@ u8 aes_ccmEncTran(u8 M, u8 *key, u8 *iv, u8 *mStr, u16 mStrLen, u8 *aStr,
 	return 0;
 }
 
-u8 aes_ccmDecTran(u8 micLen, u8 *key, u8 *iv, u8 *mStr, u16 mStrLen, u8 *aStr,
-		  u8 aStrLen, u8 *mic)
+u8 aes_ccmDecTran(u8 micLen, u8 *key, u8 *iv, u8 *mStr, u16 mStrLen, u8 *aStr, u8 aStrLen, u8 *mic)
 {
 	if (!ccmMicValid(micLen)) {
 		return 0xFF;
@@ -175,8 +170,8 @@ u8 aes_ccmDecTran(u8 micLen, u8 *key, u8 *iv, u8 *mStr, u16 mStrLen, u8 *aStr,
 	return 0;
 }
 
-u8 aes_ccmDecAuthTran(u8 micLen, u8 *key, u8 *iv, u8 *mStr, u16 mStrLen,
-		      u8 *aStr, u8 aStrLen, u8 *mic)
+u8 aes_ccmDecAuthTran(u8 micLen, u8 *key, u8 *iv, u8 *mStr, u16 mStrLen, u8 *aStr, u8 aStrLen,
+		      u8 *mic)
 {
 	u8 mac[CCM_BLOCK];
 	u8 diff;

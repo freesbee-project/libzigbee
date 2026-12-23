@@ -163,9 +163,9 @@ static void txNoRoute(nwk_frame_t *f, u16 macSrc)
 	}
 	/* A failed status or route record command is not reported
 	 * (nwk-frames.md 3.3). */
-	if (!own && !(f->hdr.frameControl.frameType == FRAME_TYPE_COMMAND && f->len != 0 &&
-		      (f->payload[0] == NWK_CMD_NETWORK_STATUS ||
-		       f->payload[0] == NWK_CMD_ROUTE_RECORD))) {
+	if (!own &&
+	    !(f->hdr.frameControl.frameType == FRAME_TYPE_COMMAND && f->len != 0 &&
+	      (f->payload[0] == NWK_CMD_NETWORK_STATUS || f->payload[0] == NWK_CMD_ROUTE_RECORD))) {
 		nwk_statusSend(f->hdr.srcAddr, NWK_COMMAND_STATUS_NO_ROUTE_AVAILABLE, dst);
 	}
 	nwk_txDone(f->buf, f->handle, NWK_STATUS_ROUTE_ERROR, dst, ZBI_ADDR_NONE, own);

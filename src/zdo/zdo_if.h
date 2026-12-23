@@ -36,9 +36,9 @@ void zdo_parentAnnounceSend(void);
 #endif
 
 /* ---- from security ------------------------------------------------------ */
-void zdo_ssAuthDone(void);          /* the network key was accepted */
-void zdo_ssRejoinNeeded(void);      /* TC rejoin instead of a key switch */
-void zdo_ssLeaveSelf(void);         /* Remove-Device for this device */
+void zdo_ssAuthDone(void);                               /* the network key was accepted */
+void zdo_ssRejoinNeeded(void);                           /* TC rejoin instead of a key switch */
+void zdo_ssLeaveSelf(void);                              /* Remove-Device for this device */
 void zdo_ssDeviceLeft(const u8 *extAddr, u16 shortAddr); /* TC: child of a router left */
 
 #endif /* ZDO_IF_H */

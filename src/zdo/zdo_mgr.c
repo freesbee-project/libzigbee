@@ -47,9 +47,9 @@ static u8 proc;           /* mgr_proc_t */
 static u8 inFlight;       /* INFL_* */
 static bool procRejoined; /* the start is a rejoin or direct join */
 
-static ev_timer_event_t keyTmr;  /* network key wait */ /* first ED poll after a join */
-static ev_timer_event_t discTmr; /* spacing of discovery scans, retries */
-static ev_timer_event_t rbTmr;   /* rejoin with back off schedule */
+static ev_timer_event_t keyTmr; /* network key wait */ /* first ED poll after a join */
+static ev_timer_event_t discTmr;                       /* spacing of discovery scans, retries */
+static ev_timer_event_t rbTmr;                         /* rejoin with back off schedule */
 
 /* Timer whose callback is running. Its own timer is not stopped from inside
  * it; the callback returns -1, which ends it. */

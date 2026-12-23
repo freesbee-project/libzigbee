@@ -6,13 +6,13 @@
 #include "zbi.h"
 
 #define SS_NWK_AUX_LEN 14
-#define SS_MIC_LEN 4
+#define SS_MIC_LEN     4
 #define SS_APS_AUX_MAX 13
 
 /* APS key identifiers (ss.md 6.1). */
-#define SS_KEYID_DATA 0
+#define SS_KEYID_DATA          0
 #define SS_KEYID_KEY_TRANSPORT 2
-#define SS_KEYID_KEY_LOAD 3
+#define SS_KEYID_KEY_LOAD      3
 
 /* ---- NWK frames (ss.md 6.2) -------------------------------------------- */
 
@@ -35,22 +35,20 @@ bool ss_nwkUnsecure(zb_buf_t *buf, u8 *frame, u8 hdrLen, u8 *len, u16 macSrc);
 
 /* apdu: [APS header, hdrLen][aux, SS_APS_AUX_LEN][payload][4 free].
  * dst is the IEEE address of the receiver. FALSE: no usable key. */
-bool ss_apsSecure(u8 *apdu, u8 hdrLen, u8 payloadLen, const u8 *dst, u8 keyId,
-		  bool extNonce);
+bool ss_apsSecure(u8 *apdu, u8 hdrLen, u8 payloadLen, const u8 *dst, u8 keyId, bool extNonce);
 
 typedef struct {
 	addrExt_t srcExt; /* source IEEE address used in the nonce */
 	u8 keyId;
-	bool uniqueKey;   /* a key of this pair only, not a global one */
-	bool pendingKey;  /* the key under negotiation (ss_pendingKey) */
+	bool uniqueKey;  /* a key of this pair only, not a global one */
+	bool pendingKey; /* the key under negotiation (ss_pendingKey) */
 } ss_apsSecInfo_t;
 
 /* apdu: a received APS frame, hdrLen up to the auxiliary header, *len the
  * whole APDU. srcShort is the NWK source. On success the payload is decrypted
  * in place at apdu + hdrLen + *auxLen, *len is the payload length and info is
  * filled. */
-bool ss_apsUnsecure(u8 *apdu, u8 hdrLen, u8 *len, u16 srcShort, u8 *auxLen,
-		    ss_apsSecInfo_t *info);
+bool ss_apsUnsecure(u8 *apdu, u8 hdrLen, u8 *len, u16 srcShort, u8 *auxLen, ss_apsSecInfo_t *info);
 
 /* ---- APS commands (ss.md 8) -------------------------------------------- */
 
@@ -78,7 +76,7 @@ typedef struct {
 	addrExt_t extAddr;
 	u16 shortAddr;
 	u8 capability;
-	u8 method;         /* rejoinNwk_method_t */
+	u8 method; /* rejoinNwk_method_t */
 	bool secureRejoin;
 } ss_joinInfo_t;
 

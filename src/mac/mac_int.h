@@ -53,11 +53,11 @@ typedef struct {
 	u8 len; /* header length */
 } mac_hdr_t;
 
-#define MAC_FCF_TYPE(f) ((f) & 7)
-#define MAC_FCF_SEC 0x0008
-#define MAC_FCF_PENDING 0x0010
-#define MAC_FCF_ACKREQ 0x0020
-#define MAC_FCF_COMPRESS 0x0040
+#define MAC_FCF_TYPE(f)    ((f) & 7)
+#define MAC_FCF_SEC        0x0008
+#define MAC_FCF_PENDING    0x0010
+#define MAC_FCF_ACKREQ     0x0020
+#define MAC_FCF_COMPRESS   0x0040
 #define MAC_FCF_DSTMODE(f) (((f) >> 10) & 3)
 #define MAC_FCF_VERSION(f) (((f) >> 12) & 3)
 #define MAC_FCF_SRCMODE(f) (((f) >> 14) & 3)
@@ -87,10 +87,10 @@ typedef enum {
 typedef struct mac_trans_s mac_trans_t; /* indirect transaction */
 
 typedef struct {
-	u8 *frame;       /* header and payload, no FCS */
+	u8 *frame; /* header and payload, no FCS */
 	u8 len;
-	u8 kind;         /* mac_txKind_e */
-	zb_buf_t *buf;   /* owning buffer, may be NULL */
+	u8 kind;            /* mac_txKind_e */
+	zb_buf_t *buf;      /* owning buffer, may be NULL */
 	mac_trans_t *trans; /* NULL for a direct frame */
 } mac_txFrame_t;
 
@@ -117,8 +117,7 @@ u8 *mac_cmdFrameGet(void);
 void mac_cmdFrameRelease(void);
 /* Header from the PIB for the forms of mac.md 3.3, then queue the frame in
  * the command buffer. h->seq is filled in. */
-u8 mac_cmdSend(mac_hdr_t *h, const u8 *payload, u8 len, u8 kind,
-	       zb_buf_t *buf);
+u8 mac_cmdSend(mac_hdr_t *h, const u8 *payload, u8 len, u8 kind, zb_buf_t *buf);
 
 /* ---- receive (mac_rx.c, mac_data.c, mac_mlme.c) ------------------------ */
 
@@ -126,7 +125,7 @@ u8 mac_cmdSend(mac_hdr_t *h, const u8 *payload, u8 len, u8 kind,
 typedef struct {
 	zb_buf_t *buf;
 	mac_hdr_t hdr;
-	u8 *frame;   /* first octet of the MAC header */
+	u8 *frame; /* first octet of the MAC header */
 	u8 *payload;
 	u8 payloadLen;
 	u8 lqi;
@@ -134,16 +133,16 @@ typedef struct {
 	u32 timestamp;
 } mac_rxFrame_t;
 
-void mac_rxData(mac_rxFrame_t *rx);       /* mac_data.c */
-void mac_rxBeacon(mac_rxFrame_t *rx);     /* mac_data.c */
-void mac_rxBeaconReq(mac_rxFrame_t *rx);  /* mac_data.c, router roles */
-void mac_rxAssocReq(mac_rxFrame_t *rx);   /* mac_mlme.c, router roles */
-void mac_rxAssocRsp(mac_rxFrame_t *rx);   /* mac_mlme.c */
-void mac_rxDisassoc(mac_rxFrame_t *rx);   /* mac_mlme.c */
-void mac_rxDataReq(mac_rxFrame_t *rx);    /* mac_indirect.c */
+void mac_rxData(mac_rxFrame_t *rx);        /* mac_data.c */
+void mac_rxBeacon(mac_rxFrame_t *rx);      /* mac_data.c */
+void mac_rxBeaconReq(mac_rxFrame_t *rx);   /* mac_data.c, router roles */
+void mac_rxAssocReq(mac_rxFrame_t *rx);    /* mac_mlme.c, router roles */
+void mac_rxAssocRsp(mac_rxFrame_t *rx);    /* mac_mlme.c */
+void mac_rxDisassoc(mac_rxFrame_t *rx);    /* mac_mlme.c */
+void mac_rxDataReq(mac_rxFrame_t *rx);     /* mac_indirect.c */
 void mac_rxPanConflict(mac_rxFrame_t *rx); /* mac_mlme.c, coordinator */
-void mac_rxOrphan(mac_rxFrame_t *rx);     /* mac_mlme.c */
-void mac_rxRealign(mac_rxFrame_t *rx);    /* mac_mlme.c */
+void mac_rxOrphan(mac_rxFrame_t *rx);      /* mac_mlme.c */
+void mac_rxRealign(mac_rxFrame_t *rx);     /* mac_mlme.c */
 
 /* ---- data service and polling (mac_data.c) ----------------------------- */
 void mac_dataConfirm(zb_buf_t *buf, u8 status, s8 rssi);
@@ -167,7 +166,7 @@ void mac_orphanRsp(zb_buf_t *buf);
 /* Completion of the command kinds owned by mac_mlme.c. */
 void mac_mlmeTxDone(const mac_txFrame_t *f, u8 status);
 bool mac_mlmeScanning(void);
-bool mac_mlmeAssocRxOn(void); /* waiting for the association response */
+bool mac_mlmeAssocRxOn(void);         /* waiting for the association response */
 bool mac_mlmeAssocAwaitingData(void); /* 4.2: drop other commands */
 /* A beacon was accepted; TRUE while a scan counts it. */
 void mac_mlmeBeaconSeen(void);

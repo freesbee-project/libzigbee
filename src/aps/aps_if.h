@@ -11,13 +11,13 @@ typedef struct {
 	addrExt_t dstExt; /* needed when apsSecure; else ignored */
 	const u8 *cmd;    /* command identifier first */
 	u8 len;
-	u8 handle;        /* aps_handle_e */
+	u8 handle; /* aps_handle_e */
 	bool apsSecure;
-	u8 keyId;         /* SS_KEYID_* when apsSecure */
+	u8 keyId; /* SS_KEYID_* when apsSecure */
 	bool nwkSecure;
 	bool ackRequest;
 	bool noRouteDiscovery;
-	u8 radius;        /* 0: NWK default */
+	u8 radius; /* 0: NWK default */
 } aps_cmdReq_t;
 
 /* Build the APS command frame of req into out; returns its length, 0 when it
