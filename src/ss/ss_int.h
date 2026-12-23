@@ -31,7 +31,7 @@ u32 ss_pairCounterGet(const u8 *addr);
 void ss_pairCounterSet(const u8 *addr, u32 value);
 
 /* The choice of ss_pubLinkKeySelect (ss.md 3.3). */
-bool ss_pubLinkKeyChosen(void);
+u8 ss_pubLinkKeyMask(void);
 
 /* The key of the pair or the global key to use with a partner (ss.md 6.3). */
 bool ss_linkKeyFor(const u8 *partner, u8 *key, bool *unique);

@@ -124,8 +124,7 @@ ss_info_base_t ss_ib = {
 	.touchLinkKey = (u8 *)touchLinkKeyMaster,
 };
 
-/* Set by ss_pubLinkKeySelect. Nothing reads it yet: the header has no getter
- * for the public candidates of ss.md 3.3 (see the report). */
+/* Set by ss_pubLinkKeySelect (ss.md 3.3). */
 static ss_pubLinkKeyOpt_e ssPubLinkKs = LINKKEY_MASTER_KEY_EN;
 
 #if ZB_COORDINATOR_ROLE
@@ -352,11 +351,10 @@ void ss_pubLinkKeySelect(ss_pubLinkKeyOpt_e ks)
 	ssPubLinkKs = ks;
 }
 
-/* TRUE when public link keys may be tried at all (ss.md 3.3). The header gives
- * a bool, so which of the two keys is permitted is not visible to callers. */
-bool ss_pubLinkKeyChosen(void)
+/* The public keys a joining device may try, LINKKEY_* bits (ss.md 3.3). */
+u8 ss_pubLinkKeyMask(void)
 {
-	return ssPubLinkKs != LINKKEY_PUBLINK_KEY_DIS;
+	return (u8)ssPubLinkKs;
 }
 
 /* ---- network keys (ss.md 4.1) ----------------------------------------- */

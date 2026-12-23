@@ -505,25 +505,11 @@ bool ss_apsUnsecure(u8 *apdu, u8 hdrLen, u8 *len, u16 srcShort, u8 *auxLen, ss_a
 	 * link key or the distributed one, and reserved records which. */
 	/* Not after a Trust Center rejoin, which also clears the
 	 * authentication: the device has its keys then (ss.md 3.3). */
-	if (!aps_ib.aps_authenticated && is_device_factory_new() && ss_pubLinkKeyChosen()) {
-		if (ss_securityModeIsDistributed()) {
-			r = apsTry(linkKeyDistributedMaster, keyId, FALSE, 0, counter, srcExt, sc5,
-				   apdu, aadLen, payload, (u8)payloadLen, mic);
-			if (r == APS_TRY_OK) {
-				ss_ib.distributeLinkKey = (u8 *)linkKeyDistributedMaster;
-				SSIB_GLK_FLAG_SET(SS_GLB_LK_MASTER);
-				return apsAccept(info, srcExt, keyId, FALSE, len, payloadLen,
-						 auxLen, al);
-			}
-			r = apsTry(linkKeyDistributedCertification, keyId, FALSE, 0, counter,
-				   srcExt, sc5, apdu, aadLen, payload, (u8)payloadLen, mic);
-			if (r == APS_TRY_OK) {
-				ss_ib.distributeLinkKey = (u8 *)linkKeyDistributedCertification;
-				SSIB_GLK_FLAG_SET(SS_GLB_LK_CERTIFICATION);
-				return apsAccept(info, srcExt, keyId, FALSE, len, payloadLen,
-						 auxLen, al);
-			}
-		} else {
+	if (!aps_ib.aps_authenticated && is_device_factory_new()) {
+		u8 mask = ss_pubLinkKeyMask();
+		bool distributed = ss_securityModeIsDistributed();
+
+		if (!distributed && (mask & LINKKEY_MASTER_KEY_EN)) {
 			r = apsTry(tcLinkKeyCentralDefault, keyId, FALSE, 0, counter, srcExt, sc5,
 				   apdu, aadLen, payload, (u8)payloadLen, mic);
 			if (r == APS_TRY_OK) {
@@ -531,6 +517,32 @@ bool ss_apsUnsecure(u8 *apdu, u8 hdrLen, u8 *len, u16 srcShort, u8 *auxLen, ss_a
 				SSIB_GLK_FLAG_SET(SS_GLB_LK_TC_DEFAULT);
 				return apsAccept(info, srcExt, keyId, FALSE, len, payloadLen,
 						 auxLen, al);
+			}
+		}
+		/* The mode of the network is learnt from this very key: behind
+		 * a parent that is not the coordinator it may be distributed. */
+		if (distributed || srcShort != 0x0000) {
+			if (mask & LINKKEY_MASTER_KEY_EN) {
+				r = apsTry(linkKeyDistributedMaster, keyId, FALSE, 0, counter,
+					   srcExt, sc5, apdu, aadLen, payload, (u8)payloadLen, mic);
+				if (r == APS_TRY_OK) {
+					ss_ib.distributeLinkKey = (u8 *)linkKeyDistributedMaster;
+					SSIB_GLK_FLAG_SET(SS_GLB_LK_MASTER);
+					return apsAccept(info, srcExt, keyId, FALSE, len,
+							 payloadLen, auxLen, al);
+				}
+			}
+			if (mask & LINKKEY_CERTIFICATION_KEY_EN) {
+				r = apsTry(linkKeyDistributedCertification, keyId, FALSE, 0,
+					   counter, srcExt, sc5, apdu, aadLen, payload,
+					   (u8)payloadLen, mic);
+				if (r == APS_TRY_OK) {
+					ss_ib.distributeLinkKey =
+						(u8 *)linkKeyDistributedCertification;
+					SSIB_GLK_FLAG_SET(SS_GLB_LK_CERTIFICATION);
+					return apsAccept(info, srcExt, keyId, FALSE, len,
+							 payloadLen, auxLen, al);
+				}
 			}
 		}
 	}
