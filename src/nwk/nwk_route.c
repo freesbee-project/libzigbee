@@ -164,7 +164,9 @@ static nwk_routingTabEntry_t *routeGet(u16 dst)
 /* The entry for dst, created when there is none and the table has a place
  * for it (nwk-routing.md 2). Places are taken in this order: free, unusable,
  * destination a neighbour, unused for longest; entries with a running
- * discovery or many-to-one routes last. NULL without joinAccept or place. */
+ * discovery or many-to-one routes last. NULL off a network or without place.
+ * joinAccept does not matter, unlike in nwk-routing.md 2: BDB sets it after the
+ * exchange of the link key, which already needs a route. */
 static nwk_routingTabEntry_t *routeAlloc(u16 dst)
 {
 	nwk_routingTabEntry_t *r = routeGet(dst);
@@ -175,7 +177,7 @@ static nwk_routingTabEntry_t *routeAlloc(u16 dst)
 	if (r) {
 		return r;
 	}
-	if (!g_zbNwkCtx.joinAccept || dst == NWK_BROADCAST_RESERVED) {
+	if (!g_zbNwkCtx.joined || dst == NWK_BROADCAST_RESERVED) {
 		return NULL;
 	}
 	for (i = 0; i < ROUTING_TABLE_SIZE; i++) {
