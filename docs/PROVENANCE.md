@@ -70,6 +70,7 @@ library, the port, the audits, the port notes or a disassembly.
 | building without the ABI flags, width checks | coordinator | captures of emulator runs |
 | requests to self, `ss_networkForget`, descriptor responses, `tests/sdk_apps/probe.c` | coordinator | `docs/spec/port-commits.md` sections 1-2, open SDK sources, captures of emulator runs (vendor archives as a black box) |
 | critical findings of the code review of 2026-12-24, host tests of single modules (`tests/host/unit`) | coordinator | `docs/spec/fixes-review-2026-12-24.md`, open SDK sources, public standards, emulator runs (vendor archives as a black box) |
+| important findings of the same review, sections SS and NWK management; rejoin step of the probe node | coordinator | `docs/spec/fixes-review-2026-12-24.md`, open SDK sources, public standards, emulator runs (vendor archives as a black box) |
 
 Hashes of the annex C test vectors were added to
 `scripts/cleanroom/public_keys.txt` after checking that each value occurs in the
