@@ -89,9 +89,21 @@
 
 /* Longest NWK frame that fits a MAC frame with short addresses. */
 #define NWK_MAX_FRAME 116
-/* Offset in a fresh buffer at which internally built payloads start: leaves
- * room for MAC and NWK headers and the security auxiliary header. */
 #define NWK_TAILROOM  SS_MIC_LEN
+
+/* The MAC request of a frame to send is written at the start of its buffer, in
+ * front of the headers. NWK_ALLOC_LEN is the size to give TL_BUF_INITIAL_ALLOC
+ * for an internally built payload: the larger the request is in this build, the
+ * later the payload starts. 28 is the request of a packed build, in words. */
+#define NWK_REQ_WORDS   ((sizeof(zb_mscp_data_req_t) + 3u) & ~3u)
+#define NWK_ALLOC_LEN   ((u8)(NWK_MAX_FRAME - (NWK_REQ_WORDS - 28u)))
+/* Longest header in front of such a payload: fixed part, both IEEE addresses
+ * and the auxiliary header. */
+#define NWK_OWN_HDR_MAX 38u
+typedef char nwkHeadRoom[(((ZB_BUF_SIZE - 8u - (NWK_MAX_FRAME - (NWK_REQ_WORDS - 28u))) & ~3u) >=
+			  sizeof(zb_mscp_data_req_t) + NWK_OWN_HDR_MAX)
+				 ? 1
+				 : -1];
 
 /* ---- transmission (nwk_tx.c) ------------------------------------------- */
 

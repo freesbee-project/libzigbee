@@ -253,14 +253,14 @@ static bool brcKeep(u8 i, const nwk_hdr_t *h, const u8 *payload, u8 len, bool se
 	zb_buf_t *buf;
 	u8 *q;
 
-	if (len > NWK_MAX_FRAME) {
+	if (len > NWK_ALLOC_LEN) {
 		return FALSE;
 	}
 	buf = zb_buf_allocate();
 	if (buf == NULL) {
 		return FALSE;
 	}
-	TL_BUF_INITIAL_ALLOC(buf, NWK_MAX_FRAME, q, u8 *);
+	TL_BUF_INITIAL_ALLOC(buf, NWK_ALLOC_LEN, q, u8 *);
 	memcpy(q, payload, len);
 	brcDropKeep(i);
 	p->keep = buf;
@@ -288,7 +288,7 @@ static bool brcSendCopy(u8 i, u16 macDst)
 	if (buf == NULL) {
 		return FALSE;
 	}
-	TL_BUF_INITIAL_ALLOC(buf, NWK_MAX_FRAME, q, u8 *);
+	TL_BUF_INITIAL_ALLOC(buf, NWK_ALLOC_LEN, q, u8 *);
 	memcpy(q, p->payload, p->len);
 
 	memset(&f, 0, sizeof f);

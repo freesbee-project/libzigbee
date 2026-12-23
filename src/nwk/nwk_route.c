@@ -853,7 +853,7 @@ void tl_zbNwkSendNwkStatusCmd(void *arg, nwk_hdr_t *pNwkHdr, nwkCmd_t *pNwkStatu
 		zb_buf_free(buf);
 		return;
 	}
-	TL_BUF_INITIAL_ALLOC(buf, NWK_MAX_FRAME, p, u8 *);
+	TL_BUF_INITIAL_ALLOC(buf, NWK_ALLOC_LEN, p, u8 *);
 	if (p == NULL) {
 		zb_buf_free(buf);
 		return;

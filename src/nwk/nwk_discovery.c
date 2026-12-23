@@ -19,6 +19,8 @@
 
 /* Channels of the ED scan confirm list and the beacon transmit offset. */
 #define DISC_TX_OFFSET_NONE 0xffffffu
+/* The beacon payload on the air; the structure may be padded at its end. */
+#define DISC_BEACON_LEN     15
 #define DISC_PROTOCOL_VER   2
 
 /* ---- confirms ----------------------------------------------------------- */
@@ -138,7 +140,6 @@ void nwk_discScanCnf(zb_buf_t *buf)
 
 /* The superframe specification is 16 bits on the wire and in the PAN
  * descriptor. */
-typedef char discSuperframeSizeCheck[sizeof(zb_superframe_spec_t) == 2 ? 1 : -1];
 
 /* ---- beacon indication -------------------------------------------------- */
 
@@ -279,12 +280,14 @@ void tl_zbMacMlmeBeaconNotifyIndicationHandler(void *arg)
 	memcpy(&pd, &ind->panDesc, sizeof pd);
 	psdu = ind->psdu;
 	len = ind->psduLength;
-	if (psdu == NULL || len != sizeof bp) {
+	if (psdu == NULL || len != DISC_BEACON_LEN) {
 		zb_buf_free(buf);
 		return;
 	}
-	memcpy(&bp, psdu, sizeof bp);
-	memcpy(&sf, &pd.superframeSpec, sizeof sf);
+	memset(&bp, 0, sizeof bp);
+	memcpy(&bp, psdu, DISC_BEACON_LEN);
+	memset(&sf, 0, sizeof sf);
+	memcpy(&sf, &pd.superframeSpec, sizeof pd.superframeSpec);
 
 	if (bp.protocol_id != 0 || bp.protocol_version != DISC_PROTOCOL_VER ||
 	    !discTxOffsetNone(&bp)) {
@@ -404,5 +407,5 @@ void nwk_beaconPayloadUpdate(void)
 	p.nwk_update_id = g_zbNIB.updateId;
 
 	g_zbMacPib.beaconPayload = p;
-	g_zbMacPib.beaconPayloadLen = sizeof p;
+	g_zbMacPib.beaconPayloadLen = DISC_BEACON_LEN;
 }

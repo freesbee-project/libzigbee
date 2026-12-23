@@ -24,7 +24,6 @@
 
 /* The capability information is one octet (nwk.h has no definition of its
  * own; the MAC header defines it). */
-typedef char nwk_capInfoSizeCheck[sizeof(capability_info_t) == 1 ? 1 : -1];
 
 /* The largest route record that fits a frame: two octets of count and
  * relay list entries of two octets each. */
@@ -91,8 +90,8 @@ bool nwk_cmdFrame(nwk_frame_t *f, const nwk_hdr_t *h, const nwkCmd_t *cmd, u8 ha
 		return FALSE;
 	}
 	/* Room in front for the MAC and NWK headers and the auxiliary header,
-	 * and for the MIC behind; nwk_cmdBuild may write NWK_MAX_FRAME octets. */
-	TL_BUF_INITIAL_ALLOC(buf, NWK_MAX_FRAME, p, u8 *);
+	 * and for the MIC behind; nwk_cmdBuild may write NWK_ALLOC_LEN octets. */
+	TL_BUF_INITIAL_ALLOC(buf, NWK_ALLOC_LEN, p, u8 *);
 	f->len = nwk_cmdBuild(p, cmd);
 	if (f->len == 0) {
 		zb_buf_free(buf);
@@ -104,6 +103,25 @@ bool nwk_cmdFrame(nwk_frame_t *f, const nwk_hdr_t *h, const nwkCmd_t *cmd, u8 ha
 	f->handle = handle;
 	f->flags = nwk_securityInUse() ? NWK_TXF_SECURE : 0;
 	return TRUE;
+}
+
+/* The entries of a received link status command. The list of nwkCmd_t points
+ * to structures, whose size on a given build need not be the three octets of an
+ * entry on the air, so they are decoded here; valid until the next command is
+ * parsed. The count is a 5 bit field. */
+static linkStatus_entry_t *linkDecode(const u8 *p, u8 n)
+{
+	static linkStatus_entry_t list[0x1f];
+	u8 i;
+
+	for (i = 0; i < n; i++, p += NWK_CMD_LINK_ENTRY_LEN) {
+		list[i].neighborNwkAddr = zbi_get16(p);
+		list[i].linkStatus.incomingCost = p[2] & 0x07;
+		list[i].linkStatus.reservedL = (p[2] >> 3) & 0x01;
+		list[i].linkStatus.outingCost = (p[2] >> 4) & 0x07;
+		list[i].linkStatus.reservedH = (p[2] >> 7) & 0x01;
+	}
+	return list;
 }
 
 bool nwk_cmdParse(const u8 *p, u8 len, nwkCmd_t *out)
@@ -211,7 +229,8 @@ bool nwk_cmdParse(const u8 *p, u8 len, nwkCmd_t *out)
 		if (len < NWK_CMD_REJOIN_REQ_LEN) {
 			return FALSE;
 		}
-		memcpy(&out->rejoinReq.capabilityInfo, p + 1, sizeof(capability_info_t));
+		/* One octet, whatever the size of the structure. */
+		memcpy(&out->rejoinReq.capabilityInfo, p + 1, 1);
 		return TRUE;
 
 	case NWK_CMD_REJOIN_RESPONSE:
@@ -234,7 +253,7 @@ bool nwk_cmdParse(const u8 *p, u8 len, nwkCmd_t *out)
 		out->linkSt.options.firstFrame = (p[1] >> 5) & 0x01;
 		out->linkSt.options.lastFrame = (p[1] >> 6) & 0x01;
 		out->linkSt.options.reserved = (p[1] >> 7) & 0x01;
-		out->linkSt.linkStatusList = (linkStatus_entry_t *)(p + NWK_CMD_LINK_MIN);
+		out->linkSt.linkStatusList = linkDecode(p + NWK_CMD_LINK_MIN, n);
 		return TRUE;
 
 	case NWK_CMD_NETWORK_REPORT:
@@ -363,7 +382,7 @@ u8 nwk_cmdBuild(u8 *p, const nwkCmd_t *cmd)
 
 	case NWK_CMD_REJOIN_REQUEST:
 		p[0] = cmd->cmdId;
-		memcpy(p + 1, &cmd->rejoinReq.capabilityInfo, sizeof(capability_info_t));
+		memcpy(p + 1, &cmd->rejoinReq.capabilityInfo, 1);
 		return NWK_CMD_REJOIN_REQ_LEN;
 
 	case NWK_CMD_REJOIN_RESPONSE:
