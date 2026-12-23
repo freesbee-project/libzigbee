@@ -743,13 +743,14 @@ static void cmdWrite(u8 *out, const aps_cmdReq_t *req, u8 aux, u8 counter)
 
 u8 aps_cmdFrameBuild(u8 *out, const aps_cmdReq_t *req)
 {
-	u8 aux = req->apsSecure ? SS_APS_AUX_LEN(req->keyId, FALSE) : 0;
+	/* Commands carry the source address (ss.md 6.1). */
+	u8 aux = req->apsSecure ? SS_APS_AUX_LEN(req->keyId, TRUE) : 0;
 
 	cmdWrite(out, req, aux, aps_get_counter_value());
 	if (aux == 0) {
 		return (u8)(2 + req->len);
 	}
-	if (!ss_apsSecure(out, 2, req->len, req->dstExt, req->keyId, FALSE)) {
+	if (!ss_apsSecure(out, 2, req->len, req->dstExt, req->keyId, TRUE)) {
 		return 0;
 	}
 	return (u8)(2 + aux + req->len + SS_MIC_LEN);
@@ -787,7 +788,7 @@ bool aps_cmdSend(const aps_cmdReq_t *req)
 		return FALSE;
 	}
 	if (req->apsSecure) {
-		flags |= TXF_APS_SECURE | (req->keyId & TXF_KEYID_MASK);
+		flags |= TXF_APS_SECURE | TXF_EXT_NONCE | (req->keyId & TXF_KEYID_MASK);
 	}
 	if (req->nwkSecure) {
 		flags |= TXF_NWK_SECURE;
