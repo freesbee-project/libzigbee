@@ -419,8 +419,13 @@ static void cmdSwitchKey(const ss_apsCmdInd_t *ind)
 	}
 	seq = ind->cmd[1];
 	alt = nwkSlot(FALSE);
-	if (isZero(alt->key, CCM_KEY_SIZE) || alt->keySeqNum != seq ||
-	    !keyNewer(seq, ss_ib.activeKeySeqNum)) {
+	if (!keyNewer(seq, ss_ib.activeKeySeqNum)) {
+		return;
+	}
+	if (isZero(alt->key, CCM_KEY_SIZE) || alt->keySeqNum != seq) {
+		/* The key was missed, by a sleeping device for instance: the
+		 * Trust Center has to give it (R22 4.7.3.10.2). */
+		zdo_ssRejoinNeeded();
 		return;
 	}
 	ss_nwkKeySwitch();

@@ -205,6 +205,9 @@ bool ss_nwkUnsecure(zb_buf_t *buf, u8 *frame, u8 hdrLen, u8 *len, u16 macSrc)
 	}
 	if (!nwkSlotFor(seq, &slot)) {
 		g_sysDiags.nwkDecryptFailures++;
+		/* A key that was broadcast and not adopted on purpose is now in
+		 * use: rejoin the Trust Center (ss.md 8.1). */
+		ss_nwkKeyRotationSeen();
 		nwkStatusInd(macSrc, NWK_COMMAND_STATUS_BAD_KEY_SEQUENCE_NUMBER);
 		zb_buf_free(buf);
 		return FALSE;
