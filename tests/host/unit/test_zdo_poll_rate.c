@@ -10,6 +10,7 @@
 
 nwk_ctx_t g_zbNwkCtx;
 zb_info_t g_zbInfo;
+ss_info_base_t ss_ib;
 const addrExt_t g_zero_addr;
 const zdo_attrCfg_t zdoCfgAttrDefault;
 

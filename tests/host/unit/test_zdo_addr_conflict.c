@@ -7,6 +7,7 @@
 #include "test.h"
 
 zb_info_t g_zbInfo;
+ss_info_base_t ss_ib;
 nwk_ctx_t g_zbNwkCtx;
 zdo_attrCfg_t zdo_cfg_attributes;
 zdo_appIndCb_t *zdoAppIndCbLst;

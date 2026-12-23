@@ -222,6 +222,9 @@ static void leaveFinishWithoutRejoin(void)
 	 * survives in NV (zdo.md 4.10). */
 	(void)nv_resetToFactoryNew();
 	zb_reset();
+	if (nv_nwkFrameCountSaveToFlash(ss_ib.outgoingFrameCounter) == NV_SUCC) {
+		ss_ib.prevOutgoingFrameCounter = ss_ib.outgoingFrameCounter;
+	}
 	zdo_ssInfoSaveToFlash();
 	ZB_SET_USER_STATE(NLME_IDLE);
 
