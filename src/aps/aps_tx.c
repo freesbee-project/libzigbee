@@ -110,7 +110,9 @@ static bool extToShort(const u8 *ext, u16 *nwk)
 {
 	u16 idx = 0;
 
-	return tl_zbShortAddrByExtAddr(nwk, (u8 *)ext, &idx) == 0;
+	/* The map keeps a broadcast value for an address that another node has
+	 * taken: it is unknown, not a destination (aps.md 4.3). */
+	return tl_zbShortAddrByExtAddr(nwk, (u8 *)ext, &idx) == 0 && ZBI_IS_UNICAST(*nwk);
 }
 
 static bool shortToExt(u16 nwk, u8 *ext)
@@ -207,7 +209,8 @@ static void devAnnounceConfirmed(u8 status)
 	u16 ref = 0;
 
 	memcpy(own, NIB_IEEE_ADDRESS(), sizeof(addrExt_t));
-	if (status == APS_STATUS_SUCCESS && extToShort(own, &cur) && cur != NIB_NETWORK_ADDRESS()) {
+	if (status == APS_STATUS_SUCCESS && tl_zbShortAddrByExtAddr(&cur, own, &ref) == 0 &&
+	    cur != NIB_NETWORK_ADDRESS()) {
 		(void)tl_zbNwkAddrMapAdd(NIB_NETWORK_ADDRESS(), own, &ref);
 		zb_info_save(NULL);
 	}

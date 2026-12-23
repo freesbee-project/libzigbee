@@ -392,7 +392,8 @@ u8 apsDataFragmentRequest(aps_data_req_t *dataReq, u8 *asdu, u16 length)
 		{
 			u16 idx = 0;
 
-			if (tl_zbShortAddrByExtAddr(&short_, ext, &idx) != 0) {
+			if (tl_zbShortAddrByExtAddr(&short_, ext, &idx) != 0 ||
+			    !ZBI_IS_UNICAST(short_)) {
 				ev_buf_free(copy);
 				confirmReq(dataReq, APS_STATUS_NO_SHORT_ADDRESS);
 				return 0;
