@@ -1,0 +1,208 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* ZDP client (zdo.md 5, 6.15): sending of requests (zdo_send_req), the ZDP
+ * transaction sequence number, matching of responses to callbacks
+ * (zdp_cb_process), the address responses that reach the address map and
+ * APS (zdo_remoteAddrNotify), and Device_annce. Who defines what: zdo_int.h. */
+#include "zdo_int.h"
+#include "zb_af.h"
+#include "aps_api.h"
+#include "nwk.h"
+#include "nwk_nib.h"
+#include "nwk_addr_map.h"
+
+/* Registrations held for responses (zdo.md 5.2). */
+#define ZDP_CB_NUM        4
+/* Longest payload copied for a request; the request is copied, not referenced. */
+#define ZDP_SEND_MAX      64
+#define ZDP_ADDR_BCAST    0xfffd
+/* NWK_addr_rsp and IEEE_addr_rsp: TSN, status, IEEE address, NWK address. */
+#define ZDP_ADDR_RSP_MIN  12
+#define ZDP_DEV_ANNCE_LEN 12
+
+typedef struct {
+	zdo_callback cb;
+	u32 stamp; /* order of registration, for replacing the oldest */
+	u8 tsn;
+	bool used;
+} zdp_cbEntry_t;
+
+static zdp_cbEntry_t zdpCbTbl[ZDP_CB_NUM];
+static u32 zdpCbStamp;
+static u8 zdpSeq;
+
+/* Registration of cb under tsn. A registration with the same TSN is dropped
+ * first; when the table is full the oldest one is replaced without a call. */
+static void zdpCbAdd(u8 tsn, zdo_callback cb)
+{
+	zdp_cbEntry_t *slot = NULL;
+	u8 i;
+
+	for (i = 0; i < ZDP_CB_NUM && slot == NULL; i++) {
+		if (!zdpCbTbl[i].used) {
+			slot = &zdpCbTbl[i];
+		}
+	}
+	if (slot == NULL) {
+		slot = &zdpCbTbl[0];
+		for (i = 1; i < ZDP_CB_NUM; i++) {
+			if (zdpCbTbl[i].stamp < slot->stamp) {
+				slot = &zdpCbTbl[i];
+			}
+		}
+	}
+	slot->used = TRUE;
+	slot->tsn = tsn;
+	slot->cb = cb;
+	slot->stamp = ++zdpCbStamp;
+}
+
+static void zdpCbDrop(u8 tsn)
+{
+	u8 i;
+
+	for (i = 0; i < ZDP_CB_NUM; i++) {
+		if (zdpCbTbl[i].used && zdpCbTbl[i].tsn == tsn) {
+			zdpCbTbl[i].used = FALSE;
+		}
+	}
+}
+
+/* ---- sequence numbers and sending ---------------------------------------- */
+
+u8 zdp_seqNext(void)
+{
+	return zdpSeq++;
+}
+
+bool zdp_frameSend(u16 dst, u16 cluster, const u8 *payload, u8 len)
+{
+	epInfo_t info;
+	u8 apsCnt = 0;
+
+	memset(&info, 0, sizeof info);
+	info.dstAddr.shortAddr = dst;
+	info.dstAddrMode = APS_SHORT_DSTADDR_WITHEP;
+	info.dstEp = ZDO_EP;
+	info.profileId = ZDO_PROFILE_ID;
+	info.txOptions = APS_TX_OPT_ACK_TX;
+	/* af_dataSend copies the payload; the caller keeps its memory. */
+	return af_dataSend(ZDO_EP, &info, cluster, len, (u8 *)payload, &apsCnt) == 0;
+}
+
+void zdo_send_req(zdo_zdp_req_t *req)
+{
+	epInfo_t info;
+	u8 pdu[ZDP_SEND_MAX];
+	u8 apsCnt = 0;
+
+	if (req == NULL || req->zdu == NULL || req->zduLen == 0 || req->zduLen > ZDP_SEND_MAX) {
+		return;
+	}
+	/* The TSN on the air is the one the response is matched with. */
+	memcpy(pdu, req->zdu, req->zduLen);
+	pdu[0] = req->zdpSeqNum;
+
+	zdpCbDrop(req->zdpSeqNum);
+	if (req->zdoRspReceivedIndCb != NULL) {
+		zdpCbAdd(req->zdpSeqNum, req->zdoRspReceivedIndCb);
+	}
+
+	memset(&info, 0, sizeof info);
+	if (req->dst_addr_mode == EXT_ADDR_MODE) {
+		info.dstAddrMode = APS_LONG_DSTADDR_WITHEP;
+		memcpy(info.dstAddr.extAddr, req->st_ext_addr, sizeof(addrExt_t));
+	} else {
+		info.dstAddrMode = APS_SHORT_DSTADDR_WITHEP;
+		info.dstAddr.shortAddr = req->dst_nwk_addr;
+	}
+	info.dstEp = ZDO_EP;
+	info.profileId = ZDO_PROFILE_ID;
+	info.txOptions = APS_TX_OPT_ACK_TX;
+
+	/* A Device_annce for another short address is sent with that address as
+	 * the NWK source (alias), sequence number 0 (zdo.md 5.1). */
+	if (req->cluster_id == DEVICE_ANNCE_CLID && req->zduLen >= 3) {
+		u16 announced = zbi_get16(pdu + 1);
+
+		if (announced != NIB_NETWORK_ADDRESS()) {
+			info.useAlias = TRUE;
+			info.aliasSrcAddr = announced;
+			info.aliasSeqNum = 0;
+		}
+	}
+	(void)af_dataSend(ZDO_EP, &info, req->cluster_id, req->zduLen, pdu, &apsCnt);
+}
+
+/* ---- responses ----------------------------------------------------------- */
+
+/* buf is the zdo_zdpDataInd_t the dispatcher built for the response; it
+ * stays the dispatcher's and is passed to the registered callback as it is. */
+void zdp_cb_process(u16 tsn, void *buf)
+{
+	zdo_zdpDataInd_t *ind = (zdo_zdpDataInd_t *)buf;
+	zdo_callback cb = NULL;
+	u8 t = (u8)tsn;
+	u8 i;
+
+	if (ind == NULL || ind->zpdu == NULL || ind->length < 1 || ind->zpdu[0] != t) {
+		return;
+	}
+	for (i = 0; i < ZDP_CB_NUM; i++) {
+		if (zdpCbTbl[i].used && zdpCbTbl[i].tsn == t) {
+			cb = zdpCbTbl[i].cb;
+			break;
+		}
+	}
+	if (cb != NULL) {
+		cb(buf);
+	}
+}
+
+#if ZB_ROUTER_ROLE
+/* NWK_addr_rsp and IEEE_addr_rsp: a successful answer adds the pair to the
+ * address map; a NWK_addr_rsp also releases the APS frames that wait for it.
+ * buf is neither changed nor freed. */
+void zdo_remoteAddrNotify(void *buf)
+{
+	aps_data_ind_t *ind = (aps_data_ind_t *)buf;
+	const u8 *zdp;
+	u16 len;
+	addrExt_t ext;
+	u16 ref = 0;
+
+	if (ind == NULL || ind->asdu == NULL) {
+		return;
+	}
+	len = ind->asduLength;
+	zdp = ind->asdu;
+	if (len < ZDP_ADDR_RSP_MIN) {
+		return;
+	}
+	if (ind->cluster_id != NWK_ADDR_RSP_CLID && ind->cluster_id != IEEE_ADDR_RSP_CLID) {
+		return;
+	}
+	if (ind->cluster_id == NWK_ADDR_RSP_CLID) {
+		/* Checks the status itself; FALSE when nothing waited. */
+		(void)aps_nwkAddrRspReceived(zdp, (u8)len);
+	}
+	if (zdp[1] == 0) {
+		memcpy(ext, zdp + 2, sizeof(addrExt_t));
+		(void)tl_zbNwkAddrMapAdd(zbi_get16(zdp + 10), ext, &ref);
+	}
+}
+#endif /* ZB_ROUTER_ROLE */
+
+/* ---- announcements ------------------------------------------------------- */
+
+/* Device_annce: own short address, own IEEE address and the MAC capability,
+ * broadcast. Silently omitted when no buffer is available. */
+void zdo_devAnnounce(void)
+{
+	u8 pdu[ZDP_DEV_ANNCE_LEN];
+
+	pdu[0] = zdp_seqNext();
+	zbi_put16(pdu + 1, NIB_NETWORK_ADDRESS());
+	memcpy(pdu + 3, NIB_IEEE_ADDRESS(), sizeof(addrExt_t));
+	pdu[11] = af_nodeMacCapabilityGet();
+	(void)zdp_frameSend(ZDP_ADDR_BCAST, DEVICE_ANNCE_CLID, pdu, ZDP_DEV_ANNCE_LEN);
+}

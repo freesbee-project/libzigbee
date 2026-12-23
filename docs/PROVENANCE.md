@@ -54,6 +54,8 @@ library, the port, the audits, the port notes or a disassembly.
 | `src/ss/ss_cmd.c`, `src/ss/ss_tc.c` | subagent (Haiku) of the coordinator | - |
 | `src/aps/aps.c`, `src/aps/aps_tx.c`, `src/aps/aps_frag.c` | subagent (Haiku) of the coordinator | - |
 | `src/aps/aps_rx.c`, `src/aps/aps_bind.c`, `src/aps/aps_intrp.c` | subagent (Haiku) of the coordinator | - |
+| `src/af`, `src/bdb` sources | subagent (Haiku) of the coordinator | - |
+| `src/zdo` sources | three subagents (Haiku) of the coordinator, adjusted by the coordinator | - |
 
 Hashes of the annex C test vectors were added to
 `scripts/cleanroom/public_keys.txt` after checking that each value occurs in the
