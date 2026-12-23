@@ -14,6 +14,10 @@
 #include "zbi.h"
 #include "nwk_int.h"
 #include "aps_stackUse.h"
+#if ZB_ROUTER_ROLE
+#include "dGP_stub.h"
+#include "cGP_stub.h"
+#endif
 
 /* The first octets of a buffer that the MAC request and confirm overwrite. */
 #define TX_RESERVED_HEAD                                                                           \
@@ -415,6 +419,13 @@ void tl_zbMacMcpsDataConfirmHandler(void *arg)
 #endif
 
 	memcpy(&c, buf->buf, sizeof c);
+#if ZB_ROUTER_ROLE
+	/* Green Power sends MAC frames of its own, without a NWK header. */
+	if (c.msduHandle >= GP_HANDLE_MIN && c.msduHandle <= GP_HANDLE_TUNNELED_GPD_CMD) {
+		cGp_dataCnf(buf);
+		return;
+	}
+#endif
 	if (c.msdu == NULL) {
 		zb_buf_free(buf);
 		return;
