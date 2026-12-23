@@ -9,7 +9,7 @@ parallel.
   run.py --emulator mcuemu --images DIR --out DIR --pair new:vendor --pair ...
 
 A pair is <coordinator build>:<node build>. A node build whose name ends in
--probe (tests/sdk_apps, PROBE=1) must also answer a request to itself, leave,
+-probe (tests/sdk_apps, PROBE=1) must also answer a request to itself, rejoin, leave,
 and join again. A node that associates more often than its scenario needs fails.
 
 --chain <coordinator>:<router>:<node> puts the router between two nodes that do not
@@ -95,13 +95,18 @@ def check(fr, probe=False):
     node = None
     got = dict.fromkeys(["associated", "transport_key", "device_annce", "app_data"], False)
     if probe:
-        got.update(self_request=False, left=False, joined_again=False)
+        got.update(self_request=False, rejoin_answered=False, rejoined=False, left=False,
+                   joined_again=False)
     for f in fr:
         if probe and node and f["zbee_nwk.src"] == node:
             if num(f["zbee_aps.cluster"]) == 0xfc01:
                 got["self_request"] = True
+            if num(f["zbee_aps.cluster"]) == 0xfc02:
+                got["rejoined"] = True
             if num(f["zbee_nwk.cmd.id"]) == 4:
                 got["left"] = True
+        if probe and num(f["zbee_nwk.cmd.id"]) == 7:
+            got["rejoin_answered"] = True
         if got.get("left") and num(f["zbee_aps.zdp_cluster"]) == 0x0013:
             got["joined_again"] = True
         if num(f["wpan.cmd"]) == 2 and num(f["wpan.assoc.status"]) == 0:
@@ -139,7 +144,8 @@ def run(args, coord, build, role, start):
     name = "%s-%s-%s-%s" % (coord, build, role, start)
     rc, fr = simulate(args, name, 2.5, [
         MCU.format(id="c", fw=img / ("sampleGW-%s.bin" % coord), start="0s", x=0),
-        MCU.format(id="n", fw=img / ("%s-%s.bin" % (NODES[role], build)), start=start, x=4)], args.time)
+        MCU.format(id="n", fw=img / ("%s-%s.bin" % (NODES[role], build)), start=start, x=4)],
+        args.probe_time if build.endswith("-probe") else args.time)
     probe = build.endswith("-probe")
     got = check(fr, probe)
     got["no_extra_association"] = associations(fr) <= (2 if probe else 1)
@@ -172,6 +178,7 @@ def main():
     p.add_argument("--role", action="append", choices=NODES)
     p.add_argument("--start", action="append", help="start of the node, default 7s")
     p.add_argument("--time", default="25s")
+    p.add_argument("--probe-time", default="50s", help="time of a -probe node, which does more")
     p.add_argument("--timeout", type=int, default=100)
     p.add_argument("--seed", type=int, default=1)
     args = p.parse_args()
