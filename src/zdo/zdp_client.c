@@ -135,6 +135,27 @@ void zdo_send_req(zdo_zdp_req_t *req)
 
 /* ---- responses ----------------------------------------------------------- */
 
+/* A successful NWK_addr_rsp or IEEE_addr_rsp adds the pair to the address
+ * map; a NWK_addr_rsp also releases the APS frames that wait for it. */
+static void addrRsp(u16 cluster, const u8 *zdp, u16 len)
+{
+	addrExt_t ext;
+	u16 ref = 0;
+
+	if (zdp == NULL || len < ZDP_ADDR_RSP_MIN ||
+	    (cluster != NWK_ADDR_RSP_CLID && cluster != IEEE_ADDR_RSP_CLID)) {
+		return;
+	}
+	if (cluster == NWK_ADDR_RSP_CLID) {
+		/* Checks the status itself; FALSE when nothing waited. */
+		(void)aps_nwkAddrRspReceived(zdp, (u8)len);
+	}
+	if (zdp[1] == 0) {
+		memcpy(ext, zdp + 2, sizeof(addrExt_t));
+		(void)tl_zbNwkAddrMapAdd(zbi_get16(zdp + 10), ext, &ref);
+	}
+}
+
 /* buf is the zdo_zdpDataInd_t the dispatcher built for the response; it
  * stays the dispatcher's and is passed to the registered callback as it is. */
 void zdp_cb_process(u16 tsn, void *buf)
@@ -147,6 +168,10 @@ void zdp_cb_process(u16 tsn, void *buf)
 	if (ind == NULL || ind->zpdu == NULL || ind->length < 1 || ind->zpdu[0] != t) {
 		return;
 	}
+#if ZB_ED_ROLE
+	/* The open dispatcher of an end device has no other call for these. */
+	addrRsp(ind->clusterId, ind->zpdu, ind->length);
+#endif
 	for (i = 0; i < ZDP_CB_NUM; i++) {
 		if (zdpCbTbl[i].used && zdpCbTbl[i].tsn == t) {
 			cb = zdpCbTbl[i].cb;
@@ -159,35 +184,14 @@ void zdp_cb_process(u16 tsn, void *buf)
 }
 
 #if ZB_ROUTER_ROLE
-/* NWK_addr_rsp and IEEE_addr_rsp: a successful answer adds the pair to the
- * address map; a NWK_addr_rsp also releases the APS frames that wait for it.
- * buf is neither changed nor freed. */
+/* The open dispatcher of a router calls this before it builds the indication
+ * of zdp_cb_process. buf is neither changed nor freed. */
 void zdo_remoteAddrNotify(void *buf)
 {
 	aps_data_ind_t *ind = (aps_data_ind_t *)buf;
-	const u8 *zdp;
-	u16 len;
-	addrExt_t ext;
-	u16 ref = 0;
 
-	if (ind == NULL || ind->asdu == NULL) {
-		return;
-	}
-	len = ind->asduLength;
-	zdp = ind->asdu;
-	if (len < ZDP_ADDR_RSP_MIN) {
-		return;
-	}
-	if (ind->cluster_id != NWK_ADDR_RSP_CLID && ind->cluster_id != IEEE_ADDR_RSP_CLID) {
-		return;
-	}
-	if (ind->cluster_id == NWK_ADDR_RSP_CLID) {
-		/* Checks the status itself; FALSE when nothing waited. */
-		(void)aps_nwkAddrRspReceived(zdp, (u8)len);
-	}
-	if (zdp[1] == 0) {
-		memcpy(ext, zdp + 2, sizeof(addrExt_t));
-		(void)tl_zbNwkAddrMapAdd(zbi_get16(zdp + 10), ext, &ref);
+	if (ind != NULL) {
+		addrRsp(ind->cluster_id, ind->asdu, ind->asduLength);
 	}
 }
 #endif /* ZB_ROUTER_ROLE */
