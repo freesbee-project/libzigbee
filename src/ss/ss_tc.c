@@ -744,7 +744,10 @@ u8 zb_tcUpdateNwkKey(ss_tcUpdateNwkKey_t *pTcUpdateNwkKey)
 		return ZDO_NOT_PERMITTED;
 	}
 	alt = altSlot();
-	if (memcmp(alt->key, pTcUpdateNwkKey->key, CCM_KEY_SIZE) != 0) {
+	/* The same key keeps its number only while that number is still ahead of
+	 * the active one: a key used before gets a new one. */
+	if (memcmp(alt->key, pTcUpdateNwkKey->key, CCM_KEY_SIZE) != 0 ||
+	    !altMatches(alt->keySeqNum)) {
 		memcpy(alt->key, pTcUpdateNwkKey->key, CCM_KEY_SIZE);
 		alt->keySeqNum = (u8)(ss_ib.activeKeySeqNum + 1);
 		alt->keyType = SS_STANDARD_NETWORK_KEY;

@@ -141,12 +141,17 @@ static void nwkKeyPut(const u8 *key, u8 seq, bool active)
 }
 
 /* TRUE if key equals a network key that is already stored. */
-static bool nwkKeyStored(const u8 *key)
+static bool nwkKeyStored(const u8 *key, u8 seq)
 {
 	u8 i;
 
 	for (i = 0; i < SECUR_N_SECUR_MATERIAL; i++) {
-		if (memcmp(ss_ib.nwkSecurMaterialSet[i].key, key, CCM_KEY_SIZE) == 0) {
+		const ss_material_set_t *m = &ss_ib.nwkSecurMaterialSet[i];
+
+		/* An earlier key that comes back under a newer number is new
+		 * again. */
+		if (memcmp(m->key, key, CCM_KEY_SIZE) == 0 &&
+		    (m->keySeqNum == seq || !keyNewer(seq, ss_ib.activeKeySeqNum))) {
 			return TRUE;
 		}
 	}
@@ -319,7 +324,7 @@ static void transportNwkKey(const ss_apsCmdInd_t *ind)
 	if (!fromTc(ind, src)) {
 		return;
 	}
-	if (isZero(key, CCM_KEY_SIZE) || nwkKeyStored(key)) {
+	if (isZero(key, CCM_KEY_SIZE) || nwkKeyStored(key, seq)) {
 		return;
 	}
 	if (zdo_af_get_use_tc_sec_on_nwk_key_rotation() && broadcast && !ind->apsSecured) {
