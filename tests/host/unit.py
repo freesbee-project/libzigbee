@@ -11,7 +11,8 @@ is linked with and the role it is built for:
      * ROLE: router */
 
 Every function that neither the test nor its sources define is linked as a stub
-that returns 0. Data that they refer to must be defined by the test. The tests
+that returns 0. Data that they refer to must be defined by the test: a name that
+no header declares as a function is reported. The tests
 run once with the ABI flags of the SDK and once without them.
 """
 import os
@@ -45,6 +46,8 @@ BASE = """-std=gnu99 -fms-extensions -g -O1 -w -fsanitize=address,undefined
 -fno-sanitize-recover=all -Dsection(x)=unused -DMCU_CORE_8258=1 -DMCU_STARTUP_8258=1
 -DNV_ENABLE=1 -DSECURITY_ENABLE=1""".split()
 
+HEADERS = []
+
 UNDEFINED = (
     re.compile(r'^\s+"_(\w+)", referenced from', re.M),      # Apple ld
     re.compile(r"undefined reference to [`'](\w+)'"),        # GNU ld
@@ -53,6 +56,15 @@ UNDEFINED = (
 
 def run(cmd):
     return subprocess.run(cmd, capture_output=True, text=True)
+
+
+def is_function(name):
+    """A header declares it, directly or behind a macro, with a parameter list."""
+    if not HEADERS:
+        for h in list((ROOT / "src").rglob("*.h")):
+            HEADERS.append(h.read_text(errors="replace"))
+    rx = re.compile(r"\b%s\)?\s*\(" % name)
+    return any(rx.search(text) for text in HEADERS)
 
 
 def build(test, abi, work):
@@ -82,6 +94,9 @@ def build(test, abi, work):
         missing = sorted({m for rx in UNDEFINED for m in rx.findall(r.stderr)})
         if not missing:
             raise RuntimeError(r.stderr)
+        data = [m for m in missing if not is_function(m)]
+        if data:
+            raise RuntimeError("the test must define: " + " ".join(data))
         stubs = work / "stubs.c"
         stubs.write_text("".join("long %s(void) { return 0; }\n" % m for m in missing))
         obj = work / "stubs.o"
