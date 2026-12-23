@@ -19,6 +19,64 @@
  *   nwk_brc.c       broadcast records, relay, repeats
  *   nwk_pend.c      frames waiting for a route (router roles)
  *   nwk_conflict.c  address and PAN identifier conflicts */
+/* Who defines what (functions of this header, of nwk_if.h and of the SDK
+ * headers; nwk.md 8). A function is defined in exactly one file.
+ *   nwk.c        g_zbNwkCtx, tl_zbNwkInit, tl_zbNwkTaskProc,
+ *                is_device_factory_new, tl_nwkDataIndRegister, reset request,
+ *                reset/scan/start/sync-loss confirm handlers,
+ *                tl_zbNwkNlmeNwkStatusInd, tl_zbNwkStochasticAddrCal,
+ *                nwk_secondTick, nwk_statusCmd (end device only)
+ *   nwk_hdr.c    getNwkHdrSize, nwkHdrParse, nwkHdrBuilder
+ *   nwk_cmd.c    nwk_cmdParse, nwk_cmdBuild, nwk_cmdHdrInit, nwk_cmdFrame,
+ *                nwk_securityInUse, nwk_nextSeq, nwk_maxRadius
+ *   nwk_addr_map.c  tl_zbNwkAddrMap*, tl_idxBy*, tl_zbExtAddr*,
+ *                tl_zbShortAddrByExtAddr, tl_zbshortAddrByIdx,
+ *                zb_address_ieee_by_short, tl_addrMappingForBind
+ *   nwk_neighbor.c  tl_zbNeighbor*, tl_zbAdditionNeighbor*, nwk_neTblGetBy*,
+ *                tl_nwkNeighborDeleteByAddrmapIdx, tl_neighborFrameCntReset,
+ *                tl_allChildNodesRemove, tl_childNodesListGet, nwk_parentGet,
+ *                nwk_childGet, nwk_linkCost, nwk_neighborLqi,
+ *                nwk_neighborPurge, nwk_neighborAuthenticated, nwk_childDrop,
+ *                nwk_deviceForget
+ *   nwk_nv.c     nwk_nodeAddrInfo*, nwk_parentNodeInfoStore,
+ *                nwk_bindAddrInfo*, nwk_neighborStore, nwk_nvRestore,
+ *                nwk_edTimeoutStore
+ *   nwk_tx.c     NLDE-DATA request handler, nwk_interPanDataReq,
+ *                nwk_frameTransmit, nwk_unicastSend, nwk_txDone,
+ *                nwk_dataConfirm, MCPS confirm handler,
+ *                tl_edBrcDataSkipParentSet
+ *   nwk_rx.c     MCPS indication handler, nwk_dataIndicate, nwk_cmdDispatch
+ *   nwk_discovery.c  discovery and ED scan request handlers, beacon notify
+ *                handler, nwk_discScanCnf, beacon payload
+ *   nwk_join.c   join request handler, associate confirm handler,
+ *                nwk_rejoinRspCmd, nwk_joinScanCnf, nwk_rejoinReqDone,
+ *                nwk_joinAbort
+ *   nwk_parent.c permit joining and direct join request handlers, associate,
+ *                comm status, orphan and poll indication handlers,
+ *                nwk_rejoinReqCmd, nwk_rejoinRspDone, nwk_permitJoinClose,
+ *                nwk_parentSecondTick, nwk_childKeepalive
+ *   nwk_formation.c  formation and start router request handlers,
+ *                nwk_formationScanCnf, nwk_formationStartCnf
+ *   nwk_leave.c  leave request handler, nwk_leaveCmd, nwk_leaveDone
+ *   nwk_enddev.c sync request and poll confirm handlers,
+ *                nwkEndDevTimeoutReqSend, keepaliveMsgSendStop,
+ *                nwk_edTimeoutReqCmd, nwk_edTimeoutRspCmd,
+ *                nwk_edTimeoutReqDone, nwk_autoPollStart, nwk_pollNow,
+ *                nwk_parentLinkFailed
+ *   nwk_link.c   tl_zbNwkLinkStatus*, tl_zbNwkSendLinkStatus,
+ *                nwk_linkStatusCmd, nwk_linkAgeOrSend
+ *   nwk_route.c  route discovery request handler, route commands, nwk_route*,
+ *                nwk_statusCmd (router roles), nwk_statusSend,
+ *                tl_zbNwkSendNwkStatusCmd, nwk_routeForget,
+ *                nwk_routeRecordForget
+ *   nwk_brc.c    nwk_brc*
+ *   nwk_pend.c   nwk_pend*
+ *   nwk_conflict.c  tl_zbNwkAddrConflict*, tl_zbNwkStatusAddrConflictInd,
+ *                nwk_updateCmd, nwk_reportCmd, nwk_updateDone,
+ *                nwk_panIdBeacon, nwk_panIdStartCnf, nwk_conflictClear
+ *
+ * The MAC scan confirm is larger than a buffer: only its leading fields and
+ * the energy list are valid. */
 #ifndef NWK_INT_H
 #define NWK_INT_H
 
@@ -106,6 +164,8 @@ typedef struct {
 	bool unicast; /* MAC unicast */
 } nwk_rx_t;
 
+/* The hook of tl_nwkDataIndRegister, or NULL (nwk.c). */
+extern nwkDataIndCb_t nwk_dataIndCb;
 /* Deliver a data frame to APS; consumes rx->buf. */
 void nwk_dataIndicate(nwk_rx_t *rx);
 /* Act on a command addressed to this device; consumes rx->buf. */

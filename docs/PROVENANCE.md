@@ -41,6 +41,10 @@ library, the port, the audits, the port notes or a disassembly.
 | `src/common` sources | subagent (Haiku) of the coordinator | open SDK `proj/os/ev_timer.c` for the timer callback convention |
 | `src/ss/ss_ccm.c`, `tests/host` | subagent (Haiku) of the coordinator, adjusted by the coordinator | R22 annexes A, B, C |
 | `src/mac` sources | four subagents (Haiku) of the coordinator | - |
+| `src/nwk/nwk_tx.c`, `src/nwk/nwk_rx.c` | subagent (Haiku) of the coordinator | - |
+| `src/nwk/nwk_addr_map.c`, `src/nwk/nwk_neighbor.c` | subagent (Haiku) of the coordinator | - |
+| `src/nwk/nwk.c`, `src/nwk/nwk_nv.c` | subagent (Haiku) of the coordinator | - |
+| `src/nwk/nwk_hdr.c`, `src/nwk/nwk_cmd.c` | subagent (Haiku) of the coordinator | - |
 
 Hashes of the annex C test vectors were added to
 `scripts/cleanroom/public_keys.txt` after checking that each value occurs in the
