@@ -22,7 +22,11 @@
 /* Times in microseconds. The back-off unit is 20 symbols (mac.md 1). */
 #define MAC_TX_UNIT_BACKOFF_US 320
 #define MAC_TX_ZERO_BACKOFF_US 200
-#define MAC_TX_IRQ_GUARD_US    10000 /* no transmit interrupt (mac.md 5.3) */
+/* No transmit interrupt (mac.md 5.3). A build whose radio is slower, such as one
+ * behind a socket, may raise it. */
+#ifndef MAC_TX_IRQ_GUARD_US
+#define MAC_TX_IRQ_GUARD_US 10000
+#endif
 #define MAC_TX_ACK_WAIT_US     2000  /* after the transmit interrupt (mac.md 5.3) */
 /* After an aborted frame, the next one waits this long: the radio may still
  * raise the transmit interrupt of the aborted frame, which lasts at most
