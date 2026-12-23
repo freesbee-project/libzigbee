@@ -479,6 +479,9 @@ void nwk_rejoinReqCmd(nwk_rx_t *rx, const nwkCmd_t *cmd)
 	u16 ref = 0;
 	u8 status = MAC_SUCCESS;
 	u8 relationship;
+	bool known;
+	u32 frameCnt = 0;
+	u8 keySeq = 0;
 
 	if (!g_zbNwkCtx.joined || !rx->hdr.frameControl.srcIEEEAddr) {
 		zb_buf_free(rx->buf);
@@ -486,6 +489,13 @@ void nwk_rejoinReqCmd(nwk_rx_t *rx, const nwkCmd_t *cmd)
 	}
 	memcpy(ext, rx->hdr.srcIeeeAddr, sizeof(addrExt_t));
 	old = nwk_neTblGetByExtAddr(ext);
+	/* The expected frame counter outlives the record: a rejoin does not
+	 * make older frames fresh again (R22 4.3.1.2). */
+	known = old != NULL;
+	if (known) {
+		frameCnt = old->incomingFrameCnt;
+		keySeq = old->keySeqNum;
+	}
 
 	if (secured) {
 		relationship = cap.devType ? NEIGHBOR_IS_SIBLING : NEIGHBOR_IS_CHILD;
@@ -513,6 +523,10 @@ void nwk_rejoinReqCmd(nwk_rx_t *rx, const nwkCmd_t *cmd)
 			status = MAC_STA_PAN_AT_CAPACITY;
 		} else {
 			childFill(&e, ref, &cap, relationship, lqi);
+			if (known) {
+				e.incomingFrameCnt = frameCnt;
+				e.keySeqNum = keySeq;
+			}
 			ent = tl_zbNeighborTableUpdate(&e, 0);
 			if (ent == NULL) {
 				status = MAC_STA_PAN_AT_CAPACITY;
@@ -547,6 +561,11 @@ void nwk_rejoinReqCmd(nwk_rx_t *rx, const nwkCmd_t *cmd)
 		return;
 	}
 	f.flags = secured ? NWK_TXF_SECURE : 0;
+	if (!cap.rcvOnWhenIdle) {
+		/* It waits for the response with a poll (R22 3.6.1.4.2), whether
+		 * or not it is in the neighbour table under this address. */
+		f.flags |= NWK_TXF_INDIRECT;
+	}
 	if (status == MAC_SUCCESS) {
 		/* Registered before the frame goes: its result may arrive at once. */
 		rejoinSlotAdd(f.buf, &ind);
