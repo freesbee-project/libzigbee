@@ -392,10 +392,10 @@ void zdo_nlmeStatusInd(void *buf)
 		zbi_put16(b->buf, ind.nwkAddr);
 		tl_zbNwkStatusAddrConflictInd(b);
 		return;
+#endif
 	case NWK_COMMAND_STATUS_PAN_IDENTIFIER_UPDATE:
 		zb_info_save(NULL);
 		break;
-#endif
 #if ZB_COORDINATOR_ROLE
 	case NWK_COMMAND_STATUS_SOURCE_ROUTE_FAILURE:
 		if (g_zbNIB.isConcentrator) {
