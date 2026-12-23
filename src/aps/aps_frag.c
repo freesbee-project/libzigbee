@@ -328,6 +328,24 @@ static void confirmReq(const aps_data_req_t *req, u8 status)
 		    req->cluster_id, req->apsCnt);
 }
 
+/* A request to the device itself: indicated whole, without blocks. */
+static u8 selfDeliver(const aps_data_req_t *req, const u8 *asdu, u16 length)
+{
+	u8 *d = ev_buf_allocate((u16)(FRAG_EV_HDR + length));
+	aps_data_ind_t *ind = (aps_data_ind_t *)d;
+
+	if (d == NULL) {
+		return 10;
+	}
+	aps_selfInd(ind, req, req->aps_addr.dst_endpoint, req->apsCnt, length);
+	zbi_put16(d + sizeof(aps_data_ind_t), length);
+	ind->asdu = d + FRAG_EV_HDR;
+	memcpy(ind->asdu, asdu, length);
+	confirmReq(req, APS_STATUS_SUCCESS);
+	(void)tl_zbTaskPost(af_aps_data_fragment_entry, d); /* consumes d in any case */
+	return 0;
+}
+
 u8 apsDataFragmentRequest(aps_data_req_t *dataReq, u8 *asdu, u16 length)
 {
 	u16 bs, total;
@@ -353,6 +371,9 @@ u8 apsDataFragmentRequest(aps_data_req_t *dataReq, u8 *asdu, u16 length)
 	total = (u16)((length + bs - 1) / bs);
 	if (total > FRAG_MAX_BLOCKS || length > FRAG_ASDU_MAX) {
 		return 10;
+	}
+	if (aps_dstIsSelf(dataReq->dst_addr_mode, &dataReq->aps_addr)) {
+		return selfDeliver(dataReq, asdu, length);
 	}
 	copy = ev_buf_allocate(length);
 	if (copy == NULL) {

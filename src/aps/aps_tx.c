@@ -955,6 +955,61 @@ static u8 txQueue(const aps_data_req_t *req, u8 mode, const aps_address_t *addr,
 	return APS_STATUS_SUCCESS;
 }
 
+bool aps_dstIsSelf(u8 dstMode, const aps_address_t *addr)
+{
+	if (!g_zbNwkCtx.joined) {
+		return FALSE;
+	}
+	if (dstMode == APS_SHORT_DSTADDR_WITHEP) {
+		return addr->dst_short_addr == NIB_NETWORK_ADDRESS();
+	}
+	return dstMode == APS_LONG_DSTADDR_WITHEP &&
+	       memcmp(addr->dst_ext_addr, NIB_IEEE_ADDRESS(), sizeof(addrExt_t)) == 0;
+}
+
+void aps_selfInd(aps_data_ind_t *ind, const aps_data_req_t *req, u8 dstEp, u8 counter, u16 len)
+{
+	memset(ind, 0, sizeof *ind);
+	ind->dst_addr_mode = APS_SHORT_DSTADDR_WITHEP;
+	ind->dst_ep = dstEp;
+	ind->dst_addr = NIB_NETWORK_ADDRESS();
+	ind->src_addr_mode = APS_SHORT_SRCADDR_WITHEP;
+	ind->src_ep = req->src_endpoint;
+	ind->src_short_addr = NIB_NETWORK_ADDRESS();
+	ind->srcMacAddr = NIB_NETWORK_ADDRESS();
+	ind->profile_id = req->profile_id;
+	ind->cluster_id = req->cluster_id;
+	ind->asduLength = len;
+	ind->aps_counter = counter;
+	ind->status = APS_STATUS_SUCCESS;
+	/* The security the frame would have had: receivers refuse some requests
+	 * that arrive without any. */
+	ind->security_status =
+		((req->tx_options & APS_TX_OPT_SECURITY_ENABLED) ? SECURITY_IN_APSLAYER : 0) |
+		(req->enableNWKsecurity ? SECURITY_IN_NWKLAYER : 0);
+}
+
+/* A request to the device itself: confirmed, and
+ * indicated in the same buffer, whose ASDU lies behind the indication. Takes
+ * the buffer. */
+static void selfDeliver(zb_buf_t *buf, const aps_data_req_t *req)
+{
+	aps_data_ind_t ind;
+	u8 *asdu = buf->buf + TX_ASDU_OFS;
+
+	if (TX_ASDU_OFS + (u16)req->asdu_length > ZB_BUF_SIZE) {
+		reqConfirm(req, APS_STATUS_INVALID_PARAMETER);
+		zb_buf_free(buf);
+		return;
+	}
+	memmove(asdu, req->asdu, req->asdu_length);
+	aps_selfInd(&ind, req, req->aps_addr.dst_endpoint, req->apsCnt, req->asdu_length);
+	ind.asdu = asdu;
+	memcpy(buf->buf, &ind, sizeof ind);
+	reqConfirm(req, APS_STATUS_SUCCESS);
+	(void)tl_zbTaskPost(af_aps_data_entry, buf); /* consumes buf in any case */
+}
+
 /* A frame to the device itself (aps.md 4.3, binding): no frame, a local
  * indication to the registered endpoint, no confirm. */
 static void deliverLocal(const aps_data_req_t *req, const u8 *asdu, u8 dstEp, u8 counter)
@@ -966,20 +1021,9 @@ static void deliverLocal(const aps_data_req_t *req, const u8 *asdu, u8 dstEp, u8
 		return;
 	}
 	ind = (aps_data_ind_t *)d;
-	memset(ind, 0, sizeof *ind);
-	ind->dst_addr_mode = APS_SHORT_DSTADDR_WITHEP;
-	ind->dst_ep = dstEp;
-	ind->dst_addr = NIB_NETWORK_ADDRESS();
-	ind->src_addr_mode = APS_SHORT_SRCADDR_WITHEP;
-	ind->src_ep = req->src_endpoint;
-	ind->src_short_addr = NIB_NETWORK_ADDRESS();
-	ind->profile_id = req->profile_id;
-	ind->cluster_id = req->cluster_id;
-	ind->asduLength = req->asdu_length;
+	aps_selfInd(ind, req, dstEp, counter, req->asdu_length);
 	ind->asdu = d + sizeof(aps_data_ind_t);
 	memcpy(ind->asdu, asdu, req->asdu_length);
-	ind->aps_counter = counter;
-	ind->status = APS_STATUS_SUCCESS;
 	tl_zbTaskPost(af_aps_data_entry, d);
 }
 
@@ -1145,6 +1189,10 @@ void aps_data_request(void *p)
 	}
 	if (req.tx_options & APS_TX_OPT_INTRA_PAN) {
 		aps_interPanSend(buf); /* takes the buffer */
+		return;
+	}
+	if (aps_dstIsSelf(req.dst_addr_mode, &req.aps_addr)) {
+		selfDeliver(buf, &req); /* takes the buffer */
 		return;
 	}
 

@@ -90,6 +90,12 @@ bool aps_fragAck(u16 src, const aps_hdr_t *h);
 bool aps_fragNwkConfirm(u8 handle, u8 status);
 
 void aps_bindInit(void);
+
+/* TRUE when a joined device addresses itself, by either address. */
+bool aps_dstIsSelf(u8 dstMode, const aps_address_t *addr);
+/* The indication of a request that this device sends to itself. The caller sets
+ * asdu. */
+void aps_selfInd(aps_data_ind_t *ind, const aps_data_req_t *req, u8 dstEp, u8 counter, u16 len);
 void aps_interPanSend(zb_buf_t *buf); /* buf: aps_data_req_t */
 /* NWK confirm of an inter-PAN frame; FALSE when the handle is none. */
 bool aps_interPanConfirm(u8 handle, u8 status);
