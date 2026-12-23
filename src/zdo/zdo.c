@@ -84,24 +84,21 @@ u32 zdo_af_get_syn_rate(void)
 	return zdo_cfg_attributes.config_nwk_indirectPollRate;
 }
 
-/* ED polling period (zdo.md 4.11). A rate already in use has no effect. With
- * the receiver on when idle polling is not supported: nothing changes. 0
- * stops polling; any other value restarts it while the device is joined. */
+/* ED polling period (zdo.md 4.11). The rate the polling already runs at has
+ * no effect. With the receiver on when idle polling is not supported: nothing
+ * changes. 0 stops polling; any other value restarts it while the device is
+ * joined. */
 void zdo_af_set_syn_rate(u32 newRate)
 {
-	u32 old = zdo_cfg_attributes.config_nwk_indirectPollRate;
-
 #if ZB_ED_ROLE
 	if (newRate != 0 && g_zbNIB.capabilityInfo.rcvOnWhenIdle) {
 		return;
 	}
 #endif
-	if (newRate == old) {
-		return;
-	}
 	zdo_cfg_attributes.config_nwk_indirectPollRate = newRate;
 #if ZB_ED_ROLE
-	if (g_zbNwkCtx.joined) {
+	/* The poll that follows a join does not use the attribute. */
+	if (g_zbNwkCtx.joined && zdo_pollPeriod() != newRate) {
 		zdo_pollStart(newRate); /* 0 stops polling */
 	}
 #endif

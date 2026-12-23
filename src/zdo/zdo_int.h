@@ -35,6 +35,8 @@ bool zdp_frameSend(u16 dst, u16 cluster, const u8 *payload, u8 len);
 void zdo_mgrAbort(void);
 void zdo_devAnnounce(void);
 void zdo_pollStop(void);
+/* The period polling runs at, 0 when it does not run. */
+u32 zdo_pollPeriod(void);
 void zdo_pollStart(u32 periodMs); /* zdo_leave.c */
 /* zdp_mgmt.c: an energy scan of a Mgmt_NWK_Update. TRUE: buf was taken. */
 bool zdo_nwkUpdateScanCnf(void *buf);
