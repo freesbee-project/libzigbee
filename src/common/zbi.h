@@ -7,7 +7,9 @@
 #include "zb_common.h"
 
 /* ZB_ROUTER_ROLE is set for the router and the coordinator library,
- * ZB_COORDINATOR_ROLE for the coordinator, ZB_ED_ROLE for the end device. */
+ * ZB_COORDINATOR_ROLE for the coordinator, ZB_ED_ROLE for the end device.
+ * The application's stack_cfg.h derives these from COORDINATOR / ROUTER /
+ * END_DEVICE, so CMakeLists.txt does not list ZB_ROUTER_ROLE itself. */
 
 #define ZBI_ADDR_NONE 0xffffu /* no short address / no parent */
 #define ZBI_ADDR_UNASSIGNED 0xfffeu
