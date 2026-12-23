@@ -30,8 +30,12 @@ u8 mac_indirectAdd(const mac_txFrame_t *f, u8 addrMode, const u8 *addr);
 #endif
 
 /* One base superframe is 15.36 ms: 960 symbols of 16 us. */
-#define MLME_BASE_SF_US 15360u
-#define MLME_POST_SLOTS 4
+#define MLME_BASE_SF_US   15360u
+#define MLME_POST_SLOTS   4
+/* A scan request that finds the command buffer busy is tried again: 100 ms in all,
+ * longer than a frame with all its retries. */
+#define SCAN_REQ_RETRY_MS 5u
+#define SCAN_REQ_TRIES    20u
 
 /* ---- module state -------------------------------------------------------- */
 
@@ -71,6 +75,8 @@ typedef struct {
 	u8 beacons;
 	u8 found; /* orphan scan: valid realignment seen */
 	u8 dwellDone;
+	u8 reqPending; /* the request of this channel is not queued yet */
+	u8 reqTries;
 } mac_scan_t;
 
 typedef struct {
@@ -337,8 +343,9 @@ static void scanFinish(void)
 /* Beacon request (active) or orphan notification (orphan), sent on the channel
  * just tuned. Both are broadcast without acknowledgement. The result is not
  * waited for: the receiver listens for the full time anyway (mac.md 10). */
-static void scanSendRequest(void)
+static bool scanSendRequest(void)
 {
+	u8 st;
 	mac_hdr_t h;
 	u8 p[1];
 	addr_t own;
@@ -347,15 +354,16 @@ static void scanSendRequest(void)
 		hdrInit(&h, 0x0803, MAC_PAN_ID_BROADCAST, 0);
 		h.dst.shortAddr = MAC_SHORT_ADDR_BROADCAST;
 		p[0] = MAC_CMD_BEACON_REQUEST;
-		(void)mac_cmdSend(&h, p, 1, MAC_TXK_BEACON_REQ, NULL);
+		st = mac_cmdSend(&h, p, 1, MAC_TXK_BEACON_REQ, NULL);
 	} else {
 		hdrInit(&h, 0xC803, MAC_PAN_ID_BROADCAST, MAC_PAN_ID_BROADCAST);
 		h.dst.shortAddr = MAC_SHORT_ADDR_BROADCAST;
 		ownAddr(&own);
 		addrToTl(&h.src, &own);
 		p[0] = MAC_CMD_ORPHAN_NOTIFICATION;
-		(void)mac_cmdSend(&h, p, 1, MAC_TXK_ORPHAN_REQ, NULL);
+		st = mac_cmdSend(&h, p, 1, MAC_TXK_ORPHAN_REQ, NULL);
 	}
+	return st == MAC_SUCCESS;
 }
 
 static void scanStartDwell(void)
@@ -368,6 +376,21 @@ static void scanStartDwell(void)
 		ms = (((u32)1 << g_scan.duration) + 1u) * MLME_BASE_SF_US / 1000u;
 	}
 	timerStart(&g_scanTimer, ms);
+}
+
+/* The command buffer may still hold an earlier frame, the poll of an end
+ * device for instance: the request is tried again shortly, and the dwell
+ * starts once it is queued. */
+static void scanAsk(void)
+{
+	if (!scanSendRequest() && g_scan.reqTries < SCAN_REQ_TRIES) {
+		g_scan.reqTries++;
+		g_scan.reqPending = 1;
+		timerStart(&g_scanTimer, SCAN_REQ_RETRY_MS);
+		return;
+	}
+	g_scan.reqPending = 0;
+	scanStartDwell();
 }
 
 /* Visits the lowest requested channel that is not visited yet, or ends the
@@ -394,10 +417,11 @@ static void scanNext(void)
 	tl_zbMacChannelSet(ch);
 	if (g_scan.type == ED_SCAN) {
 		rf_startEDScan();
+		scanStartDwell();
 	} else {
-		scanSendRequest();
+		g_scan.reqTries = 0;
+		scanAsk();
 	}
-	scanStartDwell();
 }
 
 /* End of the dwell on one channel. */
@@ -405,6 +429,10 @@ static void scanDwellEnd(void)
 {
 	u8 e;
 
+	if (g_scan.reqPending) {
+		scanAsk();
+		return;
+	}
 	if (g_scan.type == ED_SCAN) {
 		e = rf_stopEDScan();
 		if (g_scan.edCount < MAX_ED_SCAN_RESULTS_SUPPORTED) {
@@ -450,6 +478,7 @@ void mac_scanReq(zb_buf_t *buf)
 	g_scan.beacons = 0;
 	g_scan.found = 0;
 	g_scan.dwellDone = 0;
+	g_scan.reqPending = 0;
 	g_scan.prevChannel = g_zbMacCtx.curChannel;
 
 	if (type == ED_SCAN) {
