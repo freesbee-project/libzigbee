@@ -47,6 +47,7 @@ typedef struct {
 	u8 sendMask;  /* window positions still to send */
 	u8 ackedMask; /* window positions acknowledged */
 	u8 retries;
+	u8 nwkStatus; /* of the last block NWK could not send, 0 if none */
 	u8 radius;
 	u8 handles[FRAG_WINDOW_MAX]; /* NWK handle of each window position */
 	u8 apsCnt;
@@ -219,15 +220,16 @@ static int sendStep(void)
 	last = (tx.sendMask & (u8) ~(1u << pos)) == 0;
 
 	st = blockSend(pos, last);
+	/* A positive value is the next period of the timer. */
 	if (st == FRAG_NOBUF) {
-		return 0;
+		return (int)interframeMs();
 	}
 	if (st != APS_STATUS_SUCCESS) {
 		txFinish(st);
 		return -1;
 	}
 	tx.sendMask = (u8)(tx.sendMask & ~(1u << pos));
-	return 0;
+	return (int)interframeMs();
 }
 
 static int stepCb(void *arg)
@@ -245,7 +247,7 @@ static void ackTimeout(void)
 		return;
 	}
 	if (tx.retries == 0) {
-		txFinish(APS_STATUS_NO_ACK);
+		txFinish(tx.nwkStatus != 0 ? tx.nwkStatus : APS_STATUS_NO_ACK);
 		return;
 	}
 	tx.retries--;
@@ -275,6 +277,7 @@ bool aps_fragAck(u16 src, const aps_hdr_t *h)
 		return FALSE;
 	}
 	disarmTimer(&txAckEvt);
+	tx.nwkStatus = 0;
 
 	n = winLen(tx.winStart, tx.winSize, tx.total);
 	mask = maskOf(n);
@@ -308,10 +311,12 @@ bool aps_fragNwkConfirm(u8 handle, u8 status)
 	n = winLen(tx.winStart, tx.winSize, tx.total);
 	for (i = 0; i < n; i++) {
 		if (tx.handles[i] == handle) {
-			if (status == NWK_STATUS_SUCCESS || status == MAC_STA_FRAME_PENDING) {
-				return TRUE;
+			/* A block that was not sent is a block without an
+			 * acknowledgement: it is sent again after the wait
+			 * (R22 2.2.8.4.5). */
+			if (status != NWK_STATUS_SUCCESS && status != MAC_STA_FRAME_PENDING) {
+				tx.nwkStatus = status;
 			}
-			txFinish(status);
 			return TRUE;
 		}
 	}
@@ -539,6 +544,12 @@ void aps_fragReceive(zb_buf_t *buf, const aps_data_ind_t *ind, const aps_hdr_t *
 		zb_buf_free(buf);
 		return;
 	}
+	/* A delivered transaction is only remembered: the first block of another
+	 * one takes its place. */
+	if (rx.active && rx.completed && (ind->src_short_addr != rx.src || h->counter != rx.cnt) &&
+	    first && h->block != 0) {
+		memset(&rx, 0, sizeof rx);
+	}
 	if (rx.active && (ind->src_short_addr != rx.src || h->counter != rx.cnt)) {
 		zb_buf_free(buf);
 		return;
@@ -572,6 +583,8 @@ void aps_fragReceive(zb_buf_t *buf, const aps_data_ind_t *ind, const aps_hdr_t *
 		rx.winSize = ws;
 		rx.winAcked = FALSE;
 		memset(rx.got, 0, sizeof rx.got);
+		/* The sender may vanish before anything is acknowledged. */
+		rxArm();
 	}
 
 	if (rx.completed) {
