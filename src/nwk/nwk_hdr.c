@@ -15,7 +15,7 @@ static u16 frameCtrlPack(const nwkFrameCtrl_t *c)
 	return (u16)(c->frameType | (c->protocolVer << 2) | (c->discRoute << 6) |
 		     (c->multicastFlg << 8) | (c->security << 9) | (c->srcRoute << 10) |
 		     (c->dstIEEEAddr << 11) | (c->srcIEEEAddr << 12) | (c->endDevInitiator << 13) |
-		     (c->reserved << 14));
+		     ((u16)c->reserved << 14)); /* int may be 16 bits */
 }
 
 static void frameCtrlUnpack(nwkFrameCtrl_t *c, u16 v)
