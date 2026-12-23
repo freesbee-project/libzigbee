@@ -143,21 +143,23 @@ static void nwkUnmarkExt(const u8 *ext)
 
 /* ---- persistence (aps.md 10.2) -------------------------------------------- */
 
-static void bindWriteNow(void)
+static bool bindWriteNow(void)
 {
 	u16 len = (u16)(bindSize() * BIND_REC_SIZE);
 	u8 *out;
 	u8 i;
+	bool ok;
 
 	out = ev_buf_allocate(len);
 	if (out == NULL) {
-		return;
+		return FALSE;
 	}
 	for (i = 0; i < bindSize(); i++) {
 		memcpy(out + i * BIND_REC_SIZE, &g_apsBindingTbl[i], BIND_REC_SIZE);
 	}
-	(void)nv_flashWriteNew(1, NV_MODULE_APS, NV_ITEM_APS_BINDING_TABLE_V2, len, out);
+	ok = nv_flashWriteNew(1, NV_MODULE_APS, NV_ITEM_APS_BINDING_TABLE_V2, len, out) == NV_SUCC;
 	(void)ev_buf_free(out);
+	return ok;
 }
 
 static void bindSaveTask(void *arg)
@@ -168,7 +170,7 @@ static void bindSaveTask(void *arg)
 		return;
 	}
 	bindSavePending = FALSE;
-	bindWriteNow();
+	(void)bindWriteNow();
 }
 
 /* The table changed: write it in a task. One task serves all changes. */
@@ -338,9 +340,12 @@ void aps_userBindingTblRestore(void *oldTbl, u16 tblSize, u16 eleNum)
 	}
 
 	legacyConvert(buf, (u8)eleNum);
-	bindWriteNow();
-	(void)nv_flashSingleItemRemove(NV_MODULE_APS, NV_ITEM_APS_BINDING_TABLE, tblSize);
-	legacyAddrRecordsRemove();
+	/* The old table goes only once the new one is stored: after a failed
+	 * write the next start converts again. */
+	if (bindWriteNow()) {
+		(void)nv_flashSingleItemRemove(NV_MODULE_APS, NV_ITEM_APS_BINDING_TABLE, tblSize);
+		legacyAddrRecordsRemove();
+	}
 	/* The address records follow the converted table. */
 	for (i = 0; i < bindSize(); i++) {
 		if (g_apsBindingTbl[i].used && entryIsLong(&g_apsBindingTbl[i])) {
@@ -364,9 +369,19 @@ void aps_bindInit(void)
 
 	tmp = ev_buf_allocate(len);
 	if (tmp != NULL) {
-		sts = nv_flashReadNew(1, NV_MODULE_APS, NV_ITEM_APS_BINDING_TABLE_V2, len, tmp);
+		u16 stored = 0;
+		u16 readLen = len;
+
+		/* A table stored by a build with fewer entries is read at its own
+		 * length. */
+		if (nv_flashSingleItemSizeGet(NV_MODULE_APS, NV_ITEM_APS_BINDING_TABLE_V2,
+					      &stored) == NV_SUCC &&
+		    stored != 0 && stored < len && stored % BIND_REC_SIZE == 0) {
+			readLen = stored;
+		}
+		sts = nv_flashReadNew(1, NV_MODULE_APS, NV_ITEM_APS_BINDING_TABLE_V2, readLen, tmp);
 		if (sts == NV_SUCC) {
-			memcpy(g_apsBindingTbl, tmp, len);
+			memcpy(g_apsBindingTbl, tmp, readLen);
 			bindSanitize();
 		} else if (sts == NV_ITEM_NOT_FOUND) {
 			/* Only when the new item is absent: migrate the old one, if its
