@@ -245,7 +245,10 @@ void nwk_formationScanCnf(zb_buf_t *buf)
 		req.batteryLifeExt = 0;
 		memcpy(buf->buf, &req, sizeof(req));
 	}
+	/* The MAC refuses to start without a short address (mac.md 12). */
+	g_zbMacPib.shortAddress = form.addr;
 	if (tl_zbMacStartRequest(buf) != ZB_RET_OK) {
+		g_zbMacPib.shortAddress = MAC_SHORT_ADDR_BROADCAST;
 		formationFail(buf, NWK_STATUS_STARTUP_FAILURE);
 	}
 }
@@ -313,6 +316,8 @@ void nwk_formationStartCnf(zb_buf_t *buf)
 		}
 		tl_zbNwkAddrMapAdd(form.addr, NIB_IEEE_ADDRESS(), &ref);
 		nwk_beaconPayloadUpdate();
+	} else if (formation) {
+		g_zbMacPib.shortAddress = MAC_SHORT_ADDR_BROADCAST;
 	}
 	buf->buf[0] = cnf.status;
 	if (formation) {
