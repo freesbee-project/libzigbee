@@ -487,7 +487,7 @@ void aps_nwk_data_indication_cb(void *p)
 	ind.security_status =
 		(secured ? SECURITY_IN_APSLAYER : 0) | (nwkSecured ? SECURITY_IN_NWKLAYER : 0);
 	ind.lqi = nd.lqi;
-	ind.rssi = 0;
+	ind.rssi = buf->hdr.rssi;
 	ind.aps_counter = h.counter;
 
 	if (!isCmd && !g_zbNwkCtx.joined) {
