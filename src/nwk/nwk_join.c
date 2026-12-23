@@ -925,6 +925,11 @@ void tl_zbNwkNlmeJoinRequestHandler(void *arg)
 	memcpy(g_join.reqExt, req.extPANId, sizeof(extPANId_t));
 	g_join.lastStatus = NWK_STATUS_NOT_PERMITTED;
 
+	if (req.rejoinNwk != NLME_REJOIN_METHOD_ASSOCIATION) {
+		/* The receiver follows the capability (R22 3.2.2.13). An
+		 * association sets it per candidate. */
+		g_zbMacPib.rxOnWhenIdle = g_join.cap.rcvOnWhenIdle;
+	}
 	switch (req.rejoinNwk) {
 	case NLME_REJOIN_METHOD_ASSOCIATION:
 		assocNext();
