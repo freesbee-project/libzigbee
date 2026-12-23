@@ -515,6 +515,15 @@ void tl_zbMacMcpsDataIndicationHandler(void *arg)
 	if (ZB_NWK_IS_ADDRESS_BROADCAST(dst) || (groupFrame && groupMember)) {
 		/* A device never delivers its own broadcast or group frame. */
 		if (src == own) {
+#if ZB_ROUTER_ROLE
+			/* Without a record it was sent by another device with our
+			 * address (nwk-join.md 10). */
+			if (!g_zbNIB.uniqueAddr && !nwk_brcKnown(src, rx.hdr.seqNum)) {
+				nwk_localConflict();
+			}
+#endif
+			/* A relay of our frame counts as a passive acknowledgement. */
+			(void)nwk_brcReceive(&rx);
 			rxDrop(buf, FALSE);
 			return;
 		}

@@ -73,7 +73,8 @@
  *   nwk_pend.c   nwk_pend*
  *   nwk_conflict.c  tl_zbNwkAddrConflict*, tl_zbNwkStatusAddrConflictInd,
  *                nwk_updateCmd, nwk_reportCmd, nwk_updateDone,
- *                nwk_panIdBeacon, nwk_panIdStartCnf, nwk_conflictClear
+ *                nwk_panIdBeacon, nwk_panIdStartCnf, nwk_conflictClear,
+ *                nwk_localConflict
  *
  * The MAC scan confirm is larger than a buffer: only its leading fields and
  * the energy list are valid. */
@@ -196,6 +197,8 @@ void nwk_brcSend(nwk_frame_t *f);
  * then still the caller's. TRUE: deliver it; the relay copy, if any, has
  * been taken. */
 bool nwk_brcReceive(const nwk_rx_t *rx);
+/* TRUE when a record of this broadcast exists. */
+bool nwk_brcKnown(u16 src, u8 seq);
 void nwk_brcSecondTick(void);
 void nwk_brcClear(void);
 
@@ -279,6 +282,9 @@ void nwk_childKeepalive(u16 shortAddr); /* data poll of a child */
 /* A beacon with our PAN id and another extended PAN id. */
 void nwk_panIdBeacon(u16 panId, const u8 *extPanId);
 void nwk_conflictClear(void);
+/* A broadcast with our source address that we did not send. Ignored in the
+ * first nwkBroadcastDeliveryTime of operation. */
+void nwk_localConflict(void);
 #endif
 
 #endif /* NWK_INT_H */
