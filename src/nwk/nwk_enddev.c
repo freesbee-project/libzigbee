@@ -268,7 +268,7 @@ void nwk_edTimeoutRspCmd(nwk_rx_t *rx, const nwkCmd_t *cmd)
 	}
 	if (status == TIMEOUT_RSP_STATUS_SUCCESS) {
 		g_zbNIB.parentInfo = info;
-		if (!kaOn &&
+		if ((!kaOn || kaEnum != sentEnum) &&
 		    (info & (MAC_DATA_POLL_KEEPALIVE_BIT | END_DEV_TIMEOUT_REQ_KEEPALIVE_BIT))) {
 			kaStart(sentEnum);
 		}
