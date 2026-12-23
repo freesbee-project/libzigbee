@@ -458,6 +458,12 @@ bool ss_apsUnsecure(u8 *apdu, u8 hdrLen, u8 *len, u16 srcShort, u8 *auxLen, ss_a
 			}
 			return apsAccept(info, srcExt, keyId, uniq, len, payloadLen, auxLen, al);
 		}
+		/* A verified key of this pair is the only one for the source:
+		 * no global key is tried after it (R22 4.4.1.2 step 3). */
+		if (uniq && pair.keyAttr == SS_VERIFIED_KEY) {
+			g_sysDiags.apsDecryptFailures++;
+			return FALSE;
+		}
 	}
 
 #if !ZB_COORDINATOR_ROLE

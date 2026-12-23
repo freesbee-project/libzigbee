@@ -163,8 +163,9 @@ static bool fromTc(const ss_apsCmdInd_t *ind, const u8 *srcField)
 		return FALSE;
 	}
 	if (ind->apsSecured) {
-		return ZB_IEEE_ADDR_IS_ZERO(ind->sec.srcExt) ||
-		       ZB_IEEE_ADDR_CMP(ind->sec.srcExt, tc);
+		/* The address chose the key. The sender writes it, so an
+		 * all-zero one is not taken for "unknown". */
+		return ZB_IEEE_ADDR_CMP(ind->sec.srcExt, tc);
 	}
 	if (!ind->nwkSecured) {
 		return FALSE;
