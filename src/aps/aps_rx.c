@@ -140,18 +140,50 @@ static tl_zb_addr_map_entry_t *dupEntry(u16 shortAddr)
 	return NULL;
 }
 
+/* Sources without an address map entry: the one heard longest ago gives way. */
+#define DUP_OTHERS 8
+
+static struct {
+	u16 addr;
+	u8 cnt;
+	u8 clock; /* 0: free */
+} dupOthers[DUP_OTHERS];
+
+static bool dupOther(u16 addr, u8 counter, u8 life)
+{
+	u8 i;
+	u8 slot = 0;
+	bool dup;
+
+	for (i = 0; i < DUP_OTHERS; i++) {
+		if (dupOthers[i].clock != 0 && dupOthers[i].addr == addr) {
+			slot = i;
+			break;
+		}
+		if (dupOthers[i].clock < dupOthers[slot].clock) {
+			slot = i;
+		}
+	}
+	dup = dupOthers[slot].clock != 0 && dupOthers[slot].addr == addr &&
+	      dupOthers[slot].cnt == counter;
+	dupOthers[slot].addr = addr;
+	dupOthers[slot].cnt = counter;
+	dupOthers[slot].clock = life;
+	return dup;
+}
+
 u8 aps_duplicate_check(u16 src_addr, u8 aps_counter)
 {
 	tl_zb_addr_map_entry_t *e = dupEntry(src_addr);
 	u16 life;
 	bool dup;
 
-	if (e == NULL) {
-		return 0;
-	}
 	life = (u16)APS_ACK_EXPIRY * (u16)APS_MAX_FRAME_RETRIES + 1u;
 	if (life > DUP_LIFE_MAX) {
 		life = DUP_LIFE_MAX;
+	}
+	if (e == NULL) {
+		return dupOther(src_addr, aps_counter, (u8)life) ? 1 : 0;
 	}
 	dup = e->aps_dup_clock != 0 && e->aps_dup_cnt == aps_counter;
 	e->aps_dup_cnt = aps_counter;
@@ -170,11 +202,22 @@ void aps_dupTick(void)
 			e->aps_dup_clock--;
 		}
 	}
+	for (i = 0; i < DUP_OTHERS; i++) {
+		if (dupOthers[i].clock != 0) {
+			dupOthers[i].clock--;
+		}
+	}
 }
 
 bool aps_dupPending(void)
 {
 	u16 i;
+
+	for (i = 0; i < DUP_OTHERS; i++) {
+		if (dupOthers[i].clock != 0) {
+			return TRUE;
+		}
+	}
 
 	for (i = 0; i < TL_ZB_NWK_ADDR_MAP_NUM; i++) {
 		if (g_nwkAddrMap.addrMap[i].aps_dup_clock != 0) {

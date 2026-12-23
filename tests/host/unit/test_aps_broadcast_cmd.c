@@ -26,13 +26,14 @@ void ss_apsCmdHandle(zb_buf_t *buf, const ss_apsCmdInd_t *ind)
 static int receive(u16 dst, u8 cmdId)
 {
 	static zb_buf_t buf;
+	static u8 counter;
 	nlde_data_ind_t nd;
 	u8 *p = buf.buf + 64;
 
 	memset(&buf, 0, sizeof buf);
 	memset(&nd, 0, sizeof nd);
 	p[0] = 0x01 | (dst >= 0xfff8 ? 0x08 : 0x00); /* command frame */
-	p[1] = 1;                                    /* APS counter */
+	p[1] = counter++;                            /* APS counter */
 	p[2] = cmdId;
 	nd.nsdu = p;
 	nd.nsduLen = 8;
