@@ -308,6 +308,78 @@ void tl_zbMacMlmeCommStatusIndicationHandler(void *arg)
 	joinIndPost(buf, &jind);
 }
 
+#endif /* ZB_ROUTER_ROLE: the handlers below exist in every role */
+
+#if ZB_ROUTER_ROLE
+/* Leave commands queued for unknown devices that polled (nwk-join.md 8.3):
+ * one per address, kept for the transaction persistence time of the MAC. */
+#define NWK_UNKNOWN_POLL_SLOTS 4
+
+typedef struct {
+	bool used;
+	u16 addr;
+	u32 left; /* seconds */
+} nwkUnknownPoll_t;
+
+static nwkUnknownPoll_t unknownPoll[NWK_UNKNOWN_POLL_SLOTS];
+
+/* One second passed: forget the entries whose transaction has expired. */
+static void unknownPollAge(void)
+{
+	u8 i;
+
+	for (i = 0; i < NWK_UNKNOWN_POLL_SLOTS; i++) {
+		if (unknownPoll[i].used && --unknownPoll[i].left == 0) {
+			unknownPoll[i].used = false;
+		}
+	}
+}
+
+/* Queues an indirect leave command (request 1, rejoin 1, no IEEE address)
+ * for a polling device that is not a neighbour. Only for a joined device. */
+static void unknownDevicePoll(u16 shortAddr)
+{
+	nwkUnknownPoll_t *slot = NULL;
+	nwk_hdr_t h;
+	nwkCmd_t cmd;
+	nwk_frame_t f;
+	u32 ttl;
+	u8 i;
+
+	if (!g_zbNwkCtx.joined) {
+		return;
+	}
+	for (i = 0; i < NWK_UNKNOWN_POLL_SLOTS; i++) {
+		if (unknownPoll[i].used && unknownPoll[i].addr == shortAddr) {
+			return;
+		}
+		if (!unknownPoll[i].used && slot == NULL) {
+			slot = &unknownPoll[i];
+		}
+	}
+	if (slot == NULL) {
+		return;
+	}
+
+	memset(&cmd, 0, sizeof(cmd));
+	cmd.cmdId = NWK_CMD_LEAVE;
+	cmd.leave.options.request = 1;
+	cmd.leave.options.rejoin = 1;
+	nwk_cmdHdrInit(&h, shortAddr, 1, NULL);
+	if (!nwk_cmdFrame(&f, &h, &cmd, NWK_INTERNAL_LEAVE_REQ_CMD_INDIRECT_HANDLE)) {
+		return;
+	}
+	/* Every poll data frame is kept for the transaction persistence time
+	 * (16 ms units), rounded up, plus one second. */
+	ttl = ((u32)g_zbMacPib.transactionPersistenceTime * 16 + 999) / 1000 + 1;
+	slot->used = true;
+	slot->addr = shortAddr;
+	slot->left = ttl;
+	f.flags |= NWK_TXF_INDIRECT;
+	nwk_frameTransmit(&f, shortAddr);
+}
+#endif /* ZB_ROUTER_ROLE */
+
 /* ---- orphan and poll indications (nwk-join.md 4.3, 8.3) ----------------- */
 
 void tl_zbMacMlmeOrphanIndicationHandler(void *arg)
@@ -347,23 +419,28 @@ void tl_zbMacMlmePollIndicationHandler(void *arg)
 	u16 shortAddr;
 
 	memcpy(&ind, buf->buf, sizeof(ind));
+	zb_buf_free(buf);
 	if (ind.addrMode == ZB_ADDR_16BIT_DEV_OR_BROADCAST) {
 		shortAddr = ind.devAddr.shortAddr;
+		if (nwk_neTblGetByShortAddr(shortAddr) == NULL) {
+			/* Not a neighbour: nwk-join.md 8.3. */
+			unknownDevicePoll(shortAddr);
+			return;
+		}
 	} else {
 		e = nwk_neTblGetByExtAddr(ind.devAddr.extAddr);
 		if (e == NULL) {
-			zb_buf_free(buf);
 			return;
 		}
 		shortAddr = tl_zbshortAddrByIdx(e->addrmapIdx);
 	}
 	nwk_childKeepalive(shortAddr);
-	zb_buf_free(buf);
 #else
 	zb_buf_free((zb_buf_t *)arg);
 #endif
 }
 
+#if ZB_ROUTER_ROLE
 /* A data poll of a known end device child is a keepalive (nwk-join.md 9.1),
  * unless the parent supports only the timeout request method. */
 void nwk_childKeepalive(u16 shortAddr)
@@ -520,6 +597,7 @@ void nwk_parentSecondTick(void)
 	u8 i = 0;
 	tl_zb_normal_neighbor_entry_t *e;
 
+	unknownPollAge();
 	if (g_zbNwkCtx.permit_join && permitTimed && permitLeft != 0) {
 		if (--permitLeft == 0) {
 			nwk_permitJoinClose();
