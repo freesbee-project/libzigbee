@@ -262,7 +262,9 @@ void ss_zdoInit(bool enSecurity)
 	ssOwnCntNotified = FALSE;
 #endif
 
-	if (g_zbNwkCtx.joined && zdo_ssInfoInit() == NV_SUCC) {
+	/* On a network means a warm start: `joined` is set later, by the
+	 * start-up that follows (nwk.md 4, bdb.md). */
+	if (!is_device_factory_new() && zdo_ssInfoInit() == NV_SUCC) {
 		restored = TRUE;
 	}
 
@@ -357,16 +359,6 @@ void ss_nwkKeyGenerate(u8 *nwkKey)
 bool ss_keyPreconfigured(void)
 {
 	return !ssKeyIsZero(ss_ib.nwkSecurMaterialSet[ss_ib.activeSecureMaterialIndex].key);
-}
-
-/* Factory-new device only: the caller guarantees it (ss.md 4.1). */
-void zb_preConfigNwkKey(u8 *nwkKey, bool enTransKey)
-{
-	ss_nwkKeyStore(nwkKey);
-	ss_ib.preConfiguredKeyType |= SS_PRECONFIGURED_NWKKEY;
-	if (!enTransKey) {
-		aps_ib.aps_authenticated = 1;
-	}
 }
 
 /* Switches to the alternate network key (ss.md 8.9, 6.2). The neighbours'
