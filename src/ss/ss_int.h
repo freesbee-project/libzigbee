@@ -30,6 +30,9 @@ bool ss_frameCounterTake(u32 *counter);
 u32 ss_pairCounterGet(const u8 *addr);
 void ss_pairCounterSet(const u8 *addr, u32 value);
 
+/* Coordinator: a frame counter passed 0x80000000 (ss.md 6.2). */
+void ss_tcFrameCntReached(void);
+
 /* The choice of ss_pubLinkKeySelect (ss.md 3.3). */
 u8 ss_pubLinkKeyMask(void);
 

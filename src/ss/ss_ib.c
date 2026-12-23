@@ -128,9 +128,9 @@ ss_info_base_t ss_ib = {
 static ss_pubLinkKeyOpt_e ssPubLinkKs = LINKKEY_MASTER_KEY_EN;
 
 #if ZB_COORDINATOR_ROLE
-/* The own counter reached 0x80000000: the application is told once per start
- * (ss.md 6.2). Cleared by ss_zdoInit. */
-static bool ssOwnCntNotified;
+/* A frame counter, the own or a received one, passed 0x80000000: the
+ * application is told once per start (ss.md 6.2). Cleared by ss_zdoInit. */
+static bool ssTcCntNotified;
 #endif
 
 /* ---- incoming counters of unique pairs, in RAM (ss.md 4.2) ------------ */
@@ -266,7 +266,7 @@ void ss_zdoInit(bool enSecurity)
 #endif
 	pairCtrReset();
 #if ZB_COORDINATOR_ROLE
-	ssOwnCntNotified = FALSE;
+	ssTcCntNotified = FALSE;
 #endif
 
 	/* On a network means a warm start: `joined` is set later, by the
@@ -629,6 +629,21 @@ void ss_pendingKeyDrop(void)
 
 /* ---- outgoing frame counter (ss.md 4.3) -------------------------------- */
 
+#if ZB_COORDINATOR_ROLE
+/* A key change does not lower a counter that is already there, the own or a
+ * device's: asking again would renew the key without end. */
+void ss_tcFrameCntReached(void)
+{
+	if (ssTcCntNotified) {
+		return;
+	}
+	ssTcCntNotified = TRUE;
+	if (zdoAppIndCbLst != NULL && zdoAppIndCbLst->ssTcFrameCntReachedCb != NULL) {
+		zdoAppIndCbLst->ssTcFrameCntReachedCb();
+	}
+}
+#endif
+
 bool ss_frameCounterTake(u32 *counter)
 {
 	if (ss_ib.outgoingFrameCounter == SS_FRAMECOUNT_MAX) {
@@ -636,11 +651,8 @@ bool ss_frameCounterTake(u32 *counter)
 	}
 	*counter = ss_ib.outgoingFrameCounter++;
 #if ZB_COORDINATOR_ROLE
-	if (*counter > 0x80000000ul && !ssOwnCntNotified) {
-		ssOwnCntNotified = TRUE;
-		if (zdoAppIndCbLst != NULL && zdoAppIndCbLst->ssTcFrameCntReachedCb != NULL) {
-			zdoAppIndCbLst->ssTcFrameCntReachedCb();
-		}
+	if (*counter > 0x80000000ul) {
+		ss_tcFrameCntReached();
 	}
 #endif
 	return TRUE;

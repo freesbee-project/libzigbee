@@ -83,9 +83,8 @@ static bool nwkKeyNewer(u8 seq, u8 active)
 /* A counter above 0x80000000 asks the application to renew the key. */
 static void tcCounterCheck(u32 counter)
 {
-	if (counter > SS_FRAMECOUNT_TC_LIMIT && zdoAppIndCbLst != NULL &&
-	    zdoAppIndCbLst->ssTcFrameCntReachedCb != NULL) {
-		zdoAppIndCbLst->ssTcFrameCntReachedCb();
+	if (counter > SS_FRAMECOUNT_TC_LIMIT) {
+		ss_tcFrameCntReached();
 	}
 }
 #endif
