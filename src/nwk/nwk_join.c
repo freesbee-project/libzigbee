@@ -681,12 +681,19 @@ static void rejoinRspSolicited(nwk_rx_t *rx, const nwkCmd_t *cmd)
 	bool changed;
 	u8 depth;
 
-	if (rx->macSrc != c->shortAddr ||
-	    (rx->hdr.frameControl.dstIEEEAddr &&
-	     memcmp(rx->hdr.dstIeeeAddr, NIB_IEEE_ADDRESS(), sizeof(addrExt_t)) != 0)) {
+	/* Both devices are named, the sender is the candidate asked, and the
+	 * protection is that of the request (R22 3.6.1.4.2). Anything else is
+	 * not the answer: the wait goes on. */
+	if (rx->macSrc != c->shortAddr || rx->secured != joinSecure() ||
+	    !rx->hdr.frameControl.dstIEEEAddr || !rx->hdr.frameControl.srcIEEEAddr ||
+	    memcmp(rx->hdr.dstIeeeAddr, NIB_IEEE_ADDRESS(), sizeof(addrExt_t)) != 0 ||
+	    (c->addrMode == ADDR_MODE_EXT &&
+	     memcmp(rx->hdr.srcIeeeAddr, c->extAddr, sizeof(addrExt_t)) != 0)) {
 		zb_buf_free(rx->buf);
 		return;
 	}
+	/* rx->buf holds the header: taken before it is released. */
+	memcpy(parentExt, rx->hdr.srcIeeeAddr, sizeof(addrExt_t));
 	timerStop(&g_waitEvt);
 	timerStop(&g_pollEvt);
 	g_join.phase = JP_NONE;
@@ -702,13 +709,6 @@ static void rejoinRspSolicited(nwk_rx_t *rx, const nwkCmd_t *cmd)
 		return;
 	}
 
-	memset(parentExt, 0, sizeof parentExt);
-	if (c->addrMode == ADDR_MODE_EXT) {
-		memcpy(parentExt, c->extAddr, sizeof(addrExt_t));
-	}
-	if (rx->hdr.frameControl.srcIEEEAddr) {
-		memcpy(parentExt, rx->hdr.srcIeeeAddr, sizeof(addrExt_t));
-	}
 	prev = nwk_parentGet();
 	changed = prev == NULL || tl_zbshortAddrByIdx(prev->addrmapIdx) != c->shortAddr;
 	if (changed && prev != NULL) {
