@@ -385,7 +385,7 @@ void zdo_descriptorsIndicate(void *buf)
 	const u8 *a = ind->asdu;
 	u16 addr;
 	u8 pdu[ZDP_RSP_MAX];
-	u8 n = 3;
+	u8 n = 4; /* TSN, status, address */
 	u8 status = ZDO_SUCCESS;
 
 	if (isBroadcastReq(ind) || a == NULL) {
@@ -441,7 +441,7 @@ void zdo_descriptorsIndicate(void *buf)
 			} else {
 				size = (u8)(8 + 2 * (sd->app_in_cluster_count +
 						     sd->app_out_cluster_count));
-				if (3 + 1 + size > ZDP_RSP_MAX) {
+				if (4 + 1 + size > ZDP_RSP_MAX) {
 					status = ZDO_INSUFFICIENT_SPACE;
 				}
 			}
