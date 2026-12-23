@@ -401,7 +401,7 @@ bool ss_apsUnsecure(u8 *apdu, u8 hdrLen, u8 *len, u16 srcShort, u8 *auxLen, ss_a
 	}
 	if ((sc & SS_SC_EXT) != 0) {
 		memcpy(srcExt, aux + 5, EXT_ADDR_LEN);
-	} else if (!tl_zbExtAddrByShortAddr(srcShort, srcExt, &idx)) {
+	} else if (tl_zbExtAddrByShortAddr(srcShort, srcExt, &idx) != 0) {
 		/* Without the address in the frame the nonce cannot be built. */
 		return FALSE;
 	}
