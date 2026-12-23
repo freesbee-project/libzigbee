@@ -299,6 +299,25 @@ void ss_zdoInit(bool enSecurity)
 #endif
 }
 
+void ss_networkForget(void)
+{
+	memset(ss_ib.nwkSecurMaterialSet, 0, sizeof ss_ib.nwkSecurMaterialSet);
+	ss_ib.activeSecureMaterialIndex = 0;
+	ss_ib.activeKeySeqNum = 0;
+	ss_ib.preConfiguredKeyType = SS_PRECONFIGURED_NOKEY;
+	memset(ss_ib.trust_center_address, 0, EXT_ADDR_LEN);
+#if ZB_COORDINATOR_ROLE
+	memset(g_ssTcKeyPair, 0, sizeof g_ssTcKeyPair);
+#else
+	ss_pendingKeyDrop();
+#endif
+	/* The records may have been erased or kept. While some exist, their
+	 * counters in RAM stay, so that no old frame is accepted again. */
+	if (ss_devKeyPairInfoGet() == 0) {
+		pairCtrReset();
+	}
+}
+
 void ss_securityModeSet(ss_securityMode_e m)
 {
 	if (aps_ib.aps_authenticated && ssTcKnown()) {

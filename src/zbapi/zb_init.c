@@ -5,6 +5,7 @@
 #include "zbi.h"
 #include "zbi_tick.h"
 #include "zdo_int.h"
+#include "ss_if.h"
 
 /* ---- global data (zbapi.md 8) ------------------------------------------- */
 
@@ -110,8 +111,8 @@ void zb_reset(void)
 	memcpy(NIB_IEEE_ADDRESS(), ownExt, EXT_ADDR_LEN);
 	tl_zbNwkInit(1);
 	aps_init();
-	/* No Trust Center is known after a reset. */
-	memset(ss_ib.trust_center_address, 0, EXT_ADDR_LEN);
+	/* Before the new network key of a router is installed. */
+	ss_networkForget();
 	tl_bdbAttrInit();
 #if ZB_ROUTER_ROLE
 	nwkKeyInstall();

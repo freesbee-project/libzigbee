@@ -70,6 +70,13 @@ void ss_apsCmdHandle(zb_buf_t *buf, const ss_apsCmdInd_t *ind);
 /* Final result of a command sent with an internal handle (aps.md 5). */
 void ss_apsCmdConfirm(u8 handle, u8 status, u16 dstAddr);
 
+/* ---- reset ------------------------------------------------------------- */
+
+/* The device is no longer on a network (zb_reset): forgets the network keys and
+ * the keys under negotiation, and counts the stored pairs again. The outgoing
+ * frame counter, the policy and the configured link keys stay. */
+void ss_networkForget(void);
+
 /* ---- ZDO --------------------------------------------------------------- */
 
 typedef struct {
