@@ -1147,7 +1147,13 @@ u8 apsDataRequest(aps_data_req_t *dataReq, u8 *asdu, u8 length)
 	if (buf == NULL) {
 		return 0x39;
 	}
-	h = aps_handleAlloc();
+	/* The confirm of a Device_annce is acted on here (aps.md 3.4). */
+	if (dataReq->profile_id == 0 && dataReq->cluster_id == DEVICE_ANNCE_CLID &&
+	    cacheGet(APS_CMD_HANDLE_DEVICE_ANNOUNCE) == NULL) {
+		h = APS_CMD_HANDLE_DEVICE_ANNOUNCE;
+	} else {
+		h = aps_handleAlloc();
+	}
 	if (h == 0xff) {
 		zb_buf_free(buf);
 		return 0x39;

@@ -64,5 +64,22 @@ int main(void)
 	CHECK(requests == 1);
 	CHECK(last.dstAddr == 0xfffc);
 	CHECK(last.securityEnable);
+
+	/* The Device_annce has its own handle: its confirm starts the End
+	 * Device Timeout Request (aps.md 3.4). */
+	{
+		u8 pdu[12] = {0};
+
+		memset(&req, 0, sizeof req);
+		req.dst_addr_mode = APS_SHORT_DSTADDR_WITHEP;
+		req.aps_addr.dst_short_addr = 0xfffd;
+		req.cluster_id = DEVICE_ANNCE_CLID;
+		req.profile_id = 0;
+		(void)apsDataRequest(&req, pdu, sizeof pdu);
+		CHECK(req.handle == APS_CMD_HANDLE_DEVICE_ANNOUNCE);
+		req.profile_id = 0x0104;
+		(void)apsDataRequest(&req, pdu, sizeof pdu);
+		CHECK(req.handle < 0x40);
+	}
 	return t_failed != 0;
 }
