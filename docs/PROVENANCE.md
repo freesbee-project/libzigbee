@@ -58,6 +58,7 @@ library, the port, the audits, the port notes or a disassembly.
 | `src/zdo` sources | three subagents (Haiku) of the coordinator, adjusted by the coordinator | - |
 | `src/zbapi` sources | subagent (Haiku) of the coordinator | - |
 | `src/gp` sources | subagent (Haiku) of the coordinator | - |
+| integration fixes in `nwk`, `aps`, `zdo` | coordinator | specifications in `docs/spec`, captures of emulator runs (vendor archives as a black box) |
 
 Hashes of the annex C test vectors were added to
 `scripts/cleanroom/public_keys.txt` after checking that each value occurs in the
