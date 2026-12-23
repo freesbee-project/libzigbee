@@ -5,7 +5,15 @@
  *   aps_rx.c     indications, acknowledgements, duplicates, group delivery
  *   aps_frag.c   fragmentation, both directions
  *   aps_bind.c   binding table and its persistence
- *   aps_intrp.c  inter-PAN */
+ *   aps_intrp.c  inter-PAN
+ *
+ * Who defines what. aps.c: init, the SDK symbols of aps.md 1 that concern the
+ * AIB and counters, aps_handleAlloc, aps_secondTick. aps_tx.c: the data
+ * request, aps_nwkSend, aps_confirm, aps_nwk_data_confirm_cb, aps_hdrBuild,
+ * aps_cmdFrameBuild, aps_cmdSend, aps_relaySend, aps_tx*. aps_rx.c:
+ * aps_nwk_data_indication_cb, aps_hdrParse, aps_ackSend, aps_rxInit,
+ * aps_dup*. aps_frag.c: aps_frag*. aps_bind.c: the binding table and its SDK
+ * symbols. aps_intrp.c: aps_interPanSend, aps_interPanDataIndCb. */
 #ifndef APS_INT_H
 #define APS_INT_H
 

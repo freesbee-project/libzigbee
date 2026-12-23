@@ -4,7 +4,16 @@
  *   ss_ib.c    ss_ib, mode, network keys, pairs, counters (ss.md 2-4)
  *   ss_frame.c NWK and APS frame security (ss.md 6)
  *   ss_cmd.c   APS commands of a joining or joined device (ss.md 8)
- *   ss_tc.c    admission of devices, TC keys, key update (ss.md 8, 9) */
+ *   ss_tc.c    admission of devices, TC keys, key update (ss.md 8, 9)
+ *
+ * Who defines what. ss_ib.c: the counter, pair, pending-key and key-switch
+ * functions of this header except ss_nwkKeyRotationSeen, and the SDK symbols
+ * of ss.md 1 that concern ss_ib, mode and keys. ss_frame.c: ss_nwkSecure,
+ * ss_nwkUnsecure, ss_apsSecure, ss_apsUnsecure of ss_if.h. ss_cmd.c:
+ * ss_apsCmdHandle, ss_nwkKeyRotationSeen, the joining-side handlers below and
+ * the SDK symbols that send their commands. ss_tc.c: ss_apsCmdConfirm,
+ * ss_deviceJoined, ss_childLeft, the handlers below marked ss_tc.c,
+ * ss_secondTick and the SDK symbols of the Trust Center. */
 #ifndef SS_INT_H
 #define SS_INT_H
 
