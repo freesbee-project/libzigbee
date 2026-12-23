@@ -20,6 +20,14 @@ Audit reports and working notes are not part of the repository.
 | aps, ss, af | agent S3 | separate agent, pass after edits, spec/audit-aps-ss-af.md | - | - |
 | zdo, zbapi, bdb, gp | agent S4 | separate agent, pass after edits, spec/audit-zdo-zbapi-bdb-gp.md | - | - |
 
+`port-commits.md`, `port-configs.md` and the MAC no-ack rule of `aps.md` were
+written later (2026-12-23) by a separate specification session with Haiku
+subagents, started outside this repository, from the history of the port. A
+separate Haiku auditor passed them on the third pass (`audit-port-commits-2.md`,
+recorded by the author from the auditor's reports). The implementing session
+opened them only after that. Most diffs of Zephyr-layer commits were not reread
+by the auditor.
+
 The author of `zbapi.md` had copied the values of two master keys into a draft.
 The audit found them; they were removed before the first commit of the file and
 before any implementer started. `scripts/cleanroom/check_keys.py` guards against

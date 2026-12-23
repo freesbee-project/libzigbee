@@ -189,7 +189,7 @@ Exactly one confirm follows each accepted request with a handle < 0x40, except f
 
 The destination is reported as requested (address and mode). For a binding transmission it is the individual destination.
 
-`status` is an `aps_status_t`, an NWK status or a MAC status. Success is 0. `APS_STATUS_NO_ACK` covers both a missing APS acknowledgement and a missing MAC acknowledgement.
+`status` is an `aps_status_t`, an NWK status or a MAC status. Success is 0. A status returned by NLDE-DATA.confirm is passed on unchanged (2.2.4.1.1, 2.2.4.1.2): a missing MAC acknowledgement is `MAC_STA_NO_ACK`. `APS_STATUS_NO_ACK` means a missing APS acknowledgement. Observation: existing stacks may report `APS_STATUS_NO_ACK` for both. Choice: R22.
 
 Confirms of internal handles have these effects instead:
 
@@ -237,8 +237,7 @@ A retransmission keeps the APS counter, addressing and payload. NWK applies a ne
 |---|---|
 | success, or frame pending | await the acknowledgement if requested, otherwise confirm success |
 | `NWK_STATUS_ROUTE_DISCOVERY_FAILED`, `MAC_STA_TRANSACTION_EXPIRED` | confirm at once with that status |
-| `MAC_STA_NO_ACK` | becomes `APS_STATUS_NO_ACK`; retry if allowed |
-| other | retry if allowed, reporting that status at the end |
+| other, including `MAC_STA_NO_ACK` | retry if allowed; if this failure ends the transmission, confirm with this status unchanged |
 
 ### 6.5 Acknowledgement timing and matching
 
@@ -328,7 +327,7 @@ The ASDU is copied; the caller keeps its memory. Exactly one outgoing fragmented
 - An acknowledgement is requested only on the last block of a window and on the last block of the ASDU.
 - An acknowledgement matches as in 6.5, and its block number must be the first block of the current window (0 in the first window).
 - Bitfield 0xFF moves the window forward. Otherwise the missing blocks are sent again, lowest first, requesting acknowledgement, with a fresh retry budget.
-- Failure of any block ends the transaction with that status, normally `APS_STATUS_NO_ACK`, and frees everything held.
+- Failure of any block ends the transaction with the status of that block (6.4) and frees everything held: `APS_STATUS_NO_ACK` when the acknowledgement wait expired, otherwise the NLDE-DATA.confirm status unchanged.
 - The confirm carries the endpoints, destination, counter and handle of the request. Observation: some stacks return misplaced endpoint values here. Choice: header meaning.
 
 ### 8.2 Receiver
