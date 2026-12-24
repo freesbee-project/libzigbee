@@ -30,9 +30,9 @@ typedef struct {
 
 static nwkRejoinSlot_t rejoinSlot[NWK_REJOIN_SLOTS];
 
-/* Permit joining countdown, seconds (nwk-join.md 7). permitTimed is FALSE
- * for the open-ended value 0xff. */
-static bool permitTimed;
+/* Permit joining countdown, seconds (nwk-join.md 7); PERMIT_FOREVER has no
+ * end. */
+#define PERMIT_FOREVER 0xff
 static u8 permitLeft;
 
 /* Capability of a child whose record is known, for NLME-JOIN.indication. */
@@ -152,7 +152,6 @@ static void permitOpen(u8 duration)
 {
 	g_zbMacPib.associationPermit = 1;
 	g_zbNwkCtx.permit_join = 1;
-	permitTimed = (duration != 0xff);
 	permitLeft = duration;
 }
 
@@ -160,7 +159,6 @@ void nwk_permitJoinClose(void)
 {
 	g_zbMacPib.associationPermit = 0;
 	g_zbNwkCtx.permit_join = 0;
-	permitTimed = false;
 	permitLeft = 0;
 }
 
@@ -612,7 +610,7 @@ void nwk_parentSecondTick(void)
 	tl_zb_normal_neighbor_entry_t *e;
 
 	unknownPollAge();
-	if (g_zbNwkCtx.permit_join && permitTimed && permitLeft != 0) {
+	if (g_zbNwkCtx.permit_join && permitLeft != 0 && permitLeft != PERMIT_FOREVER) {
 		if (--permitLeft == 0) {
 			nwk_permitJoinClose();
 			nwk_beaconPayloadUpdate();

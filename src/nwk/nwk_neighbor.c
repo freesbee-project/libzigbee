@@ -197,6 +197,11 @@ static tl_zb_normal_neighbor_entry_t *nbVictim(bool allowKnownCost)
 	return best;
 }
 
+bool nwk_neighborEvictable(void)
+{
+	return nbVictim(TRUE) != NULL;
+}
+
 /* ---- neighbour table ---------------------------------------------------- */
 
 void tl_zbNeighborTableInit(void)

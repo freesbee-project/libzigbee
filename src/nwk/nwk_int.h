@@ -231,6 +231,7 @@ tl_zb_normal_neighbor_entry_t *nwk_parentGet(void); /* or NULL */
 /* The entry of an own child (any kind) with this short address. */
 tl_zb_normal_neighbor_entry_t *nwk_childGet(u16 shortAddr);
 u8 nwk_lqiCost(u8 lqi);
+bool nwk_neighborEvictable(void); /* a new neighbour could take a used place */
 u16 nwk_nbShort(const tl_zb_normal_neighbor_entry_t *e);
 void nwk_nbExt(const tl_zb_normal_neighbor_entry_t *e, u8 *ext);
 tl_zb_normal_neighbor_entry_t *nwk_edChildGet(u16 shortAddr);

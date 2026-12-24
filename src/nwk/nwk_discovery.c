@@ -320,25 +320,8 @@ void tl_zbMacMlmeBeaconNotifyIndicationHandler(void *arg)
  * parent nor child and that no route uses. */
 static bool discNeighborRoom(void)
 {
-	tl_zb_normal_neighbor_entry_t *e;
-	u8 i;
-
-	if (tl_zbNeighborTableNumGet() < TL_ZB_NEIGHBOR_TABLE_SIZE) {
-		return TRUE;
-	}
-	for (i = 0; (e = tl_zbNeighborEntryGetFromIdx(i)) != NULL; i++) {
-		if (e->relationship == NEIGHBOR_IS_PARENT || e->relationship == NEIGHBOR_IS_CHILD ||
-		    e->relationship == NEIGHBOR_IS_UNAUTH_CHILD) {
-			continue;
-		}
-#if ZB_ROUTER_ROLE
-		if (nwk_routeUsesNeighbor(nwk_nbShort(e))) {
-			continue;
-		}
-#endif
-		return TRUE;
-	}
-	return FALSE;
+	/* A free place, or an entry that a new neighbour may displace. */
+	return tl_zbNeighborTableNumGet() < TL_ZB_NEIGHBOR_TABLE_SIZE || nwk_neighborEvictable();
 }
 
 static bool discAddrMapRoom(void)
