@@ -86,7 +86,6 @@ static u8 leaveOwnStart(bool rejoin)
 {
 	u8 zero[EXT_ADDR_LEN];
 	nwkCmd_t cmd;
-	nwk_hdr_t h;
 	nwk_frame_t f;
 	int idx;
 
@@ -95,13 +94,13 @@ static u8 leaveOwnStart(bool rejoin)
 	if (idx < 0) {
 		return MAC_STA_NO_RESOURCES;
 	}
-	memset(&cmd, 0, sizeof cmd);
-	cmd.cmdId = NWK_CMD_LEAVE;
+	nwk_cmdClear(&cmd, NWK_CMD_LEAVE);
 	cmd.leave.options.request = 0;
 	cmd.leave.options.rejoin = rejoin ? 1 : 0;
 	cmd.leave.options.removeChildren = 0;
-	nwk_cmdHdrInit(&h, NWK_BROADCAST_RX_ON_WHEN_IDLE, 1, NULL);
-	if (!nwk_cmdFrame(&f, &h, &cmd, NWK_INTERNAL_LEAVE_REQ_CMD_HANDLE)) {
+
+	if (!nwk_cmdNew(&f, NWK_BROADCAST_RX_ON_WHEN_IDLE, 1, NULL, &cmd,
+			NWK_INTERNAL_LEAVE_REQ_CMD_HANDLE)) {
 		leaveSlotDrop(idx);
 		return MAC_STA_NO_RESOURCES;
 	}
@@ -116,7 +115,6 @@ static u8 leaveOwnStart(bool rejoin)
 static u8 leaveRemoteStart(const u8 *devExt, u16 dst, bool rejoin, bool removeChildren)
 {
 	nwkCmd_t cmd;
-	nwk_hdr_t h;
 	nwk_frame_t f;
 	int idx;
 
@@ -124,13 +122,12 @@ static u8 leaveRemoteStart(const u8 *devExt, u16 dst, bool rejoin, bool removeCh
 	if (idx < 0) {
 		return MAC_STA_NO_RESOURCES;
 	}
-	memset(&cmd, 0, sizeof cmd);
-	cmd.cmdId = NWK_CMD_LEAVE;
+	nwk_cmdClear(&cmd, NWK_CMD_LEAVE);
 	cmd.leave.options.request = 1;
 	cmd.leave.options.rejoin = rejoin ? 1 : 0;
 	cmd.leave.options.removeChildren = removeChildren ? 1 : 0;
-	nwk_cmdHdrInit(&h, dst, 1, devExt);
-	if (!nwk_cmdFrame(&f, &h, &cmd, NWK_INTERNAL_LEAVE_REQ_CMD_HANDLE)) {
+
+	if (!nwk_cmdNew(&f, dst, 1, devExt, &cmd, NWK_INTERNAL_LEAVE_REQ_CMD_HANDLE)) {
 		leaveSlotDrop(idx);
 		return MAC_STA_NO_RESOURCES;
 	}
@@ -178,7 +175,7 @@ void tl_zbNwkNlmeLeaveRequestHandler(void *arg)
 		leaveConfirm(buf, req.deviceAddr, NWK_STATUS_SUCCESS, req.rejoin);
 		return;
 	}
-	dst = tl_zbshortAddrByIdx(e->addrmapIdx);
+	dst = nwk_nbShort(e);
 	if (!ZBI_IS_UNICAST(dst)) {
 		leaveConfirm(buf, req.deviceAddr, NWK_STATUS_UNKNOWN_DEVICE, req.rejoin);
 		return;
@@ -243,7 +240,7 @@ void nwk_leaveCmd(nwk_rx_t *rx, const nwkCmd_t *cmd)
 
 	/* Indication: ZDO removes the device. An end device whose parent leaves
 	 * is told about itself: no address (R22 3.6.1.10.3). */
-	tl_zbExtAddrByIdx(e->addrmapIdx, ext);
+	nwk_nbExt(e, ext);
 #if ZB_ED_ROLE
 	if (fromParent) {
 		memset(ext, 0, sizeof ext);

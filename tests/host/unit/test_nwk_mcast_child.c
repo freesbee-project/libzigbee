@@ -1,4 +1,4 @@
-/* SOURCES: src/nwk/nwk_rx.c src/nwk/nwk_hdr.c
+/* SOURCES: src/nwk/nwk_rx.c src/nwk/nwk_hdr.c src/nwk/nwk_util.c
  * ROLE: router */
 /* A group frame of our end device child that a neighbour relays back is no sign
  * that the child has moved (R22 3.6.2.3); a relayed unicast of it is. */

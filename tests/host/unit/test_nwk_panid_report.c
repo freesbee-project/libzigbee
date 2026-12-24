@@ -1,4 +1,4 @@
-/* SOURCES:
+/* SOURCES: src/nwk/nwk_util.c
  * ROLE: router */
 /* The PAN ID report names every PAN heard, and a conflict that stays is
  * reported again (R22 3.6.1.13.1; nwk-join.md 11). The source is included for
@@ -11,6 +11,7 @@ zb_info_t g_zbInfo;
 const addrExt_t g_zero_addr;
 zdo_appIndCb_t *zdoAppIndCbLst;
 nwk_ctx_t g_zbNwkCtx;
+ss_info_base_t ss_ib;
 
 static int reports;
 static u8 count;

@@ -1,4 +1,4 @@
-/* SOURCES:
+/* SOURCES: src/nwk/nwk_util.c
  * ROLE: ed */
 /* A Rejoin Response counts only when it names both devices and is protected as
  * the request was (R22 3.6.1.4.2). The source is included for its state. */
@@ -9,6 +9,7 @@ u8 NWK_NEIGHBORTBL_ADD_LQITHRESHOLD;
 bool PRE_PARENT_FIRST_WHEN_REJOIN;
 tl_zb_mac_ctx_t g_zbMacCtx;
 zb_info_t g_zbInfo;
+const addrExt_t g_zero_addr;
 nwk_ctx_t g_zbNwkCtx;
 ss_info_base_t ss_ib;
 

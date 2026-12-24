@@ -70,9 +70,9 @@ static void nbDecode(const u8 *r, nbRec_t *o)
 static void nbFromEntry(const tl_zb_normal_neighbor_entry_t *e, u8 rel, u8 *rec)
 {
 	addrExt_t ext;
-	u16 shortAddr = tl_zbshortAddrByIdx(e->addrmapIdx);
+	u16 shortAddr = nwk_nbShort(e);
 
-	tl_zbExtAddrByIdx(e->addrmapIdx, ext);
+	nwk_nbExt(e, ext);
 	nbPack(rec, shortAddr, ext, e->depth, e->rxOnWhileIdle, e->deviceType, rel);
 }
 
@@ -180,13 +180,11 @@ static nv_sts_t nvWrite(u8 item, const u8 *rec, u16 len)
  * share an address with it are removed first. TRUE when the record is in NV. */
 static bool nwkRecordStore(const u8 *rec)
 {
-	nbRec_t n;
 	u8 tmp[NB_REC_MAX];
 	u8 sect;
 	u16 idx;
 
-	nbDecode(rec, &n);
-	if (ZB_IEEE_ADDR_IS_ZERO(n.ext) || ZB_IEEE_ADDR_IS_INVALID(n.ext)) {
+	if (ZB_IEEE_ADDR_IS_ZERO(rec + 2) || ZB_IEEE_ADDR_IS_INVALID(rec + 2)) {
 		return false;
 	}
 	if (nvFind(NV_ITEM_ADDRESS_FOR_NEIGHBOR, NB_REC_LEN, mNbIdentical, rec, tmp, &sect, &idx)) {
@@ -213,8 +211,9 @@ static u32 edTimeoutDefault(void)
 
 /* One neighbour record: validated, then re-created in the address map and the
  * neighbour table. Only the first valid parent record is used. */
-static void nbRestoreOne(const u8 *rec, bool *parentDone)
+static bool nbRestoreOne(const u8 *rec, const void *arg)
 {
+	bool *parentDone = (bool *)arg;
 	nbRec_t n;
 	tl_zb_normal_neighbor_entry_t e;
 	u16 ref = 0;
@@ -223,29 +222,29 @@ static void nbRestoreOne(const u8 *rec, bool *parentDone)
 
 	nbDecode(rec, &n);
 	if (!n.used || n.depth > NWK_MAX_DEPTH) {
-		return;
+		return false;
 	}
 	if (ZB_IEEE_ADDR_IS_ZERO(n.ext) || ZB_IEEE_ADDR_IS_INVALID(n.ext)) {
-		return;
+		return false;
 	}
 	if (n.rel == NEIGHBOR_IS_PARENT) {
 		if (*parentDone || !ZBI_IS_UNICAST(n.shortAddr) ||
 		    (n.devType != NWK_DEVICE_TYPE_COORDINATOR &&
 		     n.devType != NWK_DEVICE_TYPE_ROUTER)) {
-			return;
+			return false;
 		}
 	} else if (n.rel == NEIGHBOR_IS_CHILD) {
 		if (n.devType != NWK_DEVICE_TYPE_ED || n.shortAddr == 0 ||
 		    !ZBI_IS_UNICAST(n.shortAddr)) {
-			return;
+			return false;
 		}
 	} else {
-		return;
+		return false;
 	}
 
 	existed = tl_idxByExtAddr(&idx, n.ext) == 0;
 	if (tl_zbNwkAddrMapAdd(n.shortAddr, n.ext, &ref) != NWK_STATUS_SUCCESS) {
-		return;
+		return false;
 	}
 
 	memset(&e, 0, sizeof(e));
@@ -262,69 +261,50 @@ static void nbRestoreOne(const u8 *rec, bool *parentDone)
 		if (!existed) {
 			tl_zbNwkAddrMapDelete(ref);
 		}
-		return;
+		return false;
 	}
 	if (n.rel == NEIGHBOR_IS_PARENT) {
 		*parentDone = true;
 	}
+	return false;
 }
 
 #if ZB_ROUTER_ROLE
-/* Timeouts from NV_ITEM_ED_TIMEOUT. Only the range of the request enum is
- * accepted; the child must be a stored end device child. */
-static void edTimeoutRestore(void)
+static bool edTimeoutRestoreOne(const u8 *rec, const void *key)
 {
-	u8 rec[ED_REC_LEN];
-	u8 s;
-	u8 end;
-	u16 i;
-	u32 t;
+	u32 t = zbi_get32(rec);
 	tl_zb_normal_neighbor_entry_t *e;
 
-	zbi_nvSectors(NV_MOD, NV_ITEM_ED_TIMEOUT, ED_REC_LEN, &s, &end);
-	for (; s < end; s++) {
-		for (i = 0; i < NV_IDX_NUM; i++) {
-			if (nv_flashReadByIndex(NV_MOD, NV_ITEM_ED_TIMEOUT, s, i, ED_REC_LEN,
-						rec) != NV_SUCC) {
-				continue;
-			}
-			t = zbi_get32(rec);
-			if (t == 0 ||
-			    t > (u32)REQUESTED_TIMEOUT_VALUE_GET(REQTIMEOUTENUM_16384_MINUTES) ||
-			    ZB_IEEE_ADDR_IS_ZERO(rec + 4) || ZB_IEEE_ADDR_IS_INVALID(rec + 4)) {
-				continue;
-			}
-			e = nwk_neTblGetByExtAddr(rec + 4);
-			if (e == NULL || e->relationship != NEIGHBOR_IS_CHILD ||
-			    e->deviceType != NWK_DEVICE_TYPE_ED) {
-				continue;
-			}
-			e->devTimeout = t;
-			e->timeoutCnt = t;
-		}
+	if (t == 0 || t > (u32)REQUESTED_TIMEOUT_VALUE_GET(REQTIMEOUTENUM_16384_MINUTES) ||
+	    ZB_IEEE_ADDR_IS_ZERO(rec + 4) || ZB_IEEE_ADDR_IS_INVALID(rec + 4)) {
+		return false;
 	}
+	e = nwk_neTblGetByExtAddr((u8 *)rec + 4);
+	if (e != NULL && e->relationship == NEIGHBOR_IS_CHILD &&
+	    e->deviceType == NWK_DEVICE_TYPE_ED) {
+		e->devTimeout = t;
+		e->timeoutCnt = t;
+	}
+	return false;
 }
 #endif
 
-void nwk_nvRestore(void)
+static void nvVisit(u8 item, u16 len, nvMatch_t visit, const void *arg)
 {
 	u8 rec[NB_REC_MAX];
-	u8 s;
-	u8 end;
-	u16 i;
+	u8 sect;
+	u16 idx;
+
+	(void)nvFind(item, len, visit, arg, rec, &sect, &idx);
+}
+
+void nwk_nvRestore(void)
+{
 	bool parentDone = false;
 
-	zbi_nvSectors(NV_MOD, NV_ITEM_ADDRESS_FOR_NEIGHBOR, NB_REC_LEN, &s, &end);
-	for (; s < end; s++) {
-		for (i = 0; i < NV_IDX_NUM; i++) {
-			if (nv_flashReadByIndex(NV_MOD, NV_ITEM_ADDRESS_FOR_NEIGHBOR, s, i,
-						NB_REC_LEN, rec) == NV_SUCC) {
-				nbRestoreOne(rec, &parentDone);
-			}
-		}
-	}
+	nvVisit(NV_ITEM_ADDRESS_FOR_NEIGHBOR, NB_REC_LEN, nbRestoreOne, &parentDone);
 #if ZB_ROUTER_ROLE
-	edTimeoutRestore();
+	nvVisit(NV_ITEM_ED_TIMEOUT, ED_REC_LEN, edTimeoutRestoreOne, NULL);
 #endif
 }
 

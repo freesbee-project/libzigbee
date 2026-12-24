@@ -63,7 +63,6 @@ void tl_zbNwkNlmeNwkDiscRequestHandler(void *arg)
 {
 	zb_buf_t *buf = (zb_buf_t *)arg;
 	nlme_nwkDisc_req_t req;
-	zb_mac_mlme_scan_req_t sr;
 	u32 chans;
 
 	memcpy(&req, buf->buf, sizeof req);
@@ -77,13 +76,8 @@ void tl_zbNwkNlmeNwkDiscRequestHandler(void *arg)
 		return;
 	}
 
-	memset(&sr, 0, sizeof sr);
-	sr.scanChannels = chans;
-	sr.scanType = ACTIVE_SCAN;
-	sr.scanDuration = req.scanDuration;
 	g_zbNwkCtx.state = NLME_STATE_DISC;
-	memcpy(buf->buf, &sr, sizeof sr);
-	if (tl_zbMacScanRequest(buf) != ZB_RET_OK) {
+	if (!nwk_macScan(buf, chans, ACTIVE_SCAN, req.scanDuration)) {
 		/* The buffer is still ours. */
 		g_zbNwkCtx.state = NLME_STATE_IDLE;
 		discCnf(buf, NWK_STATUS_INVALID_REQUEST);
@@ -94,7 +88,6 @@ void tl_zbNwkNlmeEDScanRequestHandler(void *arg)
 {
 	zb_buf_t *buf = (zb_buf_t *)arg;
 	nlme_edScan_req_t req;
-	zb_mac_mlme_scan_req_t sr;
 
 	memcpy(&req, buf->buf, sizeof req);
 	if (g_zbNwkCtx.state != NLME_STATE_IDLE) {
@@ -102,13 +95,8 @@ void tl_zbNwkNlmeEDScanRequestHandler(void *arg)
 		return;
 	}
 
-	memset(&sr, 0, sizeof sr);
-	sr.scanChannels = req.scanChannels;
-	sr.scanType = ED_SCAN;
-	sr.scanDuration = req.scanDuration;
 	g_zbNwkCtx.state = NLME_STATE_ED_SCAN;
-	memcpy(buf->buf, &sr, sizeof sr);
-	if (tl_zbMacScanRequest(buf) != ZB_RET_OK) {
+	if (!nwk_macScan(buf, req.scanChannels, ED_SCAN, req.scanDuration)) {
 		g_zbNwkCtx.state = NLME_STATE_IDLE;
 		edCnf(buf, NWK_STATUS_INVALID_REQUEST, 0);
 	}
@@ -158,8 +146,8 @@ static bool discIsPrevParent(const tl_zb_addition_neighbor_entry_t *e)
 	if (p == NULL) {
 		return FALSE;
 	}
-	ps = tl_zbshortAddrByIdx(p->addrmapIdx);
-	tl_zbExtAddrByIdx(p->addrmapIdx, pe);
+	ps = nwk_nbShort(p);
+	nwk_nbExt(p, pe);
 	if (e->addrMode == ADDR_MODE_EXT) {
 		return memcmp(e->extAddr, pe, sizeof(addrExt_t)) == 0;
 	}
@@ -344,7 +332,7 @@ static bool discNeighborRoom(void)
 			continue;
 		}
 #if ZB_ROUTER_ROLE
-		if (nwk_routeUsesNeighbor(tl_zbshortAddrByIdx(e->addrmapIdx))) {
+		if (nwk_routeUsesNeighbor(nwk_nbShort(e))) {
 			continue;
 		}
 #endif

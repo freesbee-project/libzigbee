@@ -69,6 +69,22 @@ static void childFill(tl_zb_normal_neighbor_entry_t *e, u16 addrIdx, const capab
 	e->outgoingCost = nwk_linkCost(e);
 }
 
+/* Puts a filled child record into the neighbour table and stores it in NV when
+ * it is kept there. FALSE: the table is full. */
+static bool childAdd(tl_zb_normal_neighbor_entry_t *e, bool store)
+{
+	tl_zb_normal_neighbor_entry_t *ent = tl_zbNeighborTableUpdate(e, 0);
+
+	if (ent == NULL) {
+		return FALSE;
+	}
+	if (store && ent->relationship == NEIGHBOR_IS_CHILD &&
+	    ent->deviceType == NWK_DEVICE_TYPE_ED) {
+		nwk_neighborStore(ent);
+	}
+	return TRUE;
+}
+
 /* TRUE when the record has the same device type as a join request. */
 static bool sameDeviceType(const tl_zb_normal_neighbor_entry_t *e, const capability_info_t *cap)
 {
@@ -177,7 +193,6 @@ void tl_zbNwkNlmeDirectJoinRequestHandler(void *arg)
 	nlme_directJoin_req_t req;
 	nlme_directJoin_cnf_t cnf;
 	tl_zb_normal_neighbor_entry_t e;
-	tl_zb_normal_neighbor_entry_t *ent;
 	u16 ref = 0;
 	u8 relationship;
 
@@ -194,12 +209,8 @@ void tl_zbNwkNlmeDirectJoinRequestHandler(void *arg)
 	} else {
 		relationship = req.capabilityInfo.devType ? NEIGHBOR_IS_SIBLING : NEIGHBOR_IS_CHILD;
 		childFill(&e, ref, &req.capabilityInfo, relationship, 0);
-		ent = tl_zbNeighborTableUpdate(&e, 0);
-		if (ent == NULL) {
+		if (!childAdd(&e, TRUE)) {
 			cnf.status = NWK_STATUS_NEIGHBOR_TABLE_FULL;
-		} else if (relationship == NEIGHBOR_IS_CHILD &&
-			   ent->deviceType == NWK_DEVICE_TYPE_ED) {
-			nwk_neighborStore(ent);
 		}
 	}
 	memcpy(buf->buf, &cnf, sizeof(cnf));
@@ -215,7 +226,6 @@ void tl_zbMacMlmeAssociateIndicationHandler(void *arg)
 	zb_mlme_associate_resp_t resp;
 	tl_zb_normal_neighbor_entry_t *old;
 	tl_zb_normal_neighbor_entry_t e;
-	tl_zb_normal_neighbor_entry_t *ent;
 	u16 addr;
 	u16 ref = 0;
 	u8 status = MAC_SUCCESS;
@@ -230,7 +240,7 @@ void tl_zbMacMlmeAssociateIndicationHandler(void *arg)
 
 	old = nwk_neTblGetByExtAddr(ind.devAddress);
 	if (old != NULL && sameDeviceType(old, &ind.capbilityInfo)) {
-		addr = tl_zbshortAddrByIdx(old->addrmapIdx);
+		addr = nwk_nbShort(old);
 	} else {
 		if (old != NULL) {
 			nwk_neighborPurge(old);
@@ -249,12 +259,8 @@ void tl_zbMacMlmeAssociateIndicationHandler(void *arg)
 		relationship =
 			(ss_ib.securityLevel == 0) ? NEIGHBOR_IS_CHILD : NEIGHBOR_IS_UNAUTH_CHILD;
 		childFill(&e, ref, &ind.capbilityInfo, relationship, ind.lqi);
-		ent = tl_zbNeighborTableUpdate(&e, 0);
-		if (ent == NULL) {
+		if (!childAdd(&e, TRUE)) {
 			status = MAC_STA_PAN_AT_CAPACITY;
-		} else if (relationship == NEIGHBOR_IS_CHILD &&
-			   ent->deviceType == NWK_DEVICE_TYPE_ED) {
-			nwk_neighborStore(ent);
 		}
 	}
 	if (status != MAC_SUCCESS) {
@@ -302,8 +308,8 @@ void tl_zbMacMlmeCommStatusIndicationHandler(void *arg)
 		zb_buf_free(buf);
 		return;
 	}
-	tl_zbExtAddrByIdx(e->addrmapIdx, jind.extAddr);
-	jind.nwkAddr = tl_zbshortAddrByIdx(e->addrmapIdx);
+	nwk_nbExt(e, jind.extAddr);
+	jind.nwkAddr = nwk_nbShort(e);
 	jind.capabilityInfo = capOf(e);
 	joinIndPost(buf, &jind);
 }
@@ -316,9 +322,8 @@ void tl_zbMacMlmeCommStatusIndicationHandler(void *arg)
 #define NWK_UNKNOWN_POLL_SLOTS 4
 
 typedef struct {
-	bool used;
 	u16 addr;
-	u32 left; /* seconds */
+	u16 left; /* seconds, 0: free */
 } _attribute_aligned_(4) nwkUnknownPoll_t;
 
 static nwkUnknownPoll_t unknownPoll[NWK_UNKNOWN_POLL_SLOTS];
@@ -329,8 +334,8 @@ static void unknownPollAge(void)
 	u8 i;
 
 	for (i = 0; i < NWK_UNKNOWN_POLL_SLOTS; i++) {
-		if (unknownPoll[i].used && --unknownPoll[i].left == 0) {
-			unknownPoll[i].used = false;
+		if (unknownPoll[i].left != 0) {
+			unknownPoll[i].left--;
 		}
 	}
 }
@@ -340,7 +345,6 @@ static void unknownPollAge(void)
 static void unknownDevicePoll(u16 shortAddr)
 {
 	nwkUnknownPoll_t *slot = NULL;
-	nwk_hdr_t h;
 	nwkCmd_t cmd;
 	nwk_frame_t f;
 	u32 ttl;
@@ -350,10 +354,10 @@ static void unknownDevicePoll(u16 shortAddr)
 		return;
 	}
 	for (i = 0; i < NWK_UNKNOWN_POLL_SLOTS; i++) {
-		if (unknownPoll[i].used && unknownPoll[i].addr == shortAddr) {
+		if (unknownPoll[i].left != 0 && unknownPoll[i].addr == shortAddr) {
 			return;
 		}
-		if (!unknownPoll[i].used && slot == NULL) {
+		if (unknownPoll[i].left == 0 && slot == NULL) {
 			slot = &unknownPoll[i];
 		}
 	}
@@ -361,20 +365,18 @@ static void unknownDevicePoll(u16 shortAddr)
 		return;
 	}
 
-	memset(&cmd, 0, sizeof(cmd));
-	cmd.cmdId = NWK_CMD_LEAVE;
+	nwk_cmdClear(&cmd, NWK_CMD_LEAVE);
 	cmd.leave.options.request = 1;
 	cmd.leave.options.rejoin = 1;
-	nwk_cmdHdrInit(&h, shortAddr, 1, NULL);
-	if (!nwk_cmdFrame(&f, &h, &cmd, NWK_INTERNAL_LEAVE_REQ_CMD_INDIRECT_HANDLE)) {
+
+	if (!nwk_cmdNew(&f, shortAddr, 1, NULL, &cmd, NWK_INTERNAL_LEAVE_REQ_CMD_INDIRECT_HANDLE)) {
 		return;
 	}
 	/* Every poll data frame is kept for the transaction persistence time
 	 * (16 ms units), rounded up, plus one second. */
 	ttl = ((u32)g_zbMacPib.transactionPersistenceTime * 16 + 999) / 1000 + 1;
-	slot->used = true;
 	slot->addr = shortAddr;
-	slot->left = ttl;
+	slot->left = (u16)ttl;
 	f.flags |= NWK_TXF_INDIRECT;
 	nwk_frameTransmit(&f, shortAddr);
 }
@@ -398,7 +400,7 @@ void tl_zbMacMlmeOrphanIndicationHandler(void *arg)
 		return;
 	}
 	memcpy(resp.orphanAddr, ind.orphanAddr, sizeof(addrExt_t));
-	resp.shortAddr = tl_zbshortAddrByIdx(e->addrmapIdx);
+	resp.shortAddr = nwk_nbShort(e);
 	resp.associated = true;
 	memcpy(buf->buf, &resp, sizeof(resp));
 	/* The buffer comes back as MAC_MLME_COMM_STATUS_IND. */
@@ -432,7 +434,7 @@ void tl_zbMacMlmePollIndicationHandler(void *arg)
 		if (e == NULL) {
 			return;
 		}
-		shortAddr = tl_zbshortAddrByIdx(e->addrmapIdx);
+		shortAddr = nwk_nbShort(e);
 	}
 	nwk_childKeepalive(shortAddr);
 #else
@@ -445,9 +447,9 @@ void tl_zbMacMlmePollIndicationHandler(void *arg)
  * unless the parent supports only the timeout request method. */
 void nwk_childKeepalive(u16 shortAddr)
 {
-	tl_zb_normal_neighbor_entry_t *e = nwk_childGet(shortAddr);
+	tl_zb_normal_neighbor_entry_t *e = nwk_edChildGet(shortAddr);
 
-	if (e == NULL || e->deviceType != NWK_DEVICE_TYPE_ED) {
+	if (e == NULL) {
 		return;
 	}
 	if ((g_zbNIB.parentInfo & END_DEV_TIMEOUT_REQ_KEEPALIVE_BIT) != 0 &&
@@ -470,10 +472,8 @@ void nwk_rejoinReqCmd(nwk_rx_t *rx, const nwkCmd_t *cmd)
 	bool secured = rx->secured;
 	tl_zb_normal_neighbor_entry_t *old;
 	tl_zb_normal_neighbor_entry_t e;
-	tl_zb_normal_neighbor_entry_t *ent;
 	nlme_join_ind_t ind;
 	nwkCmd_t rsp;
-	nwk_hdr_t h;
 	nwk_frame_t f;
 	u16 addr = MAC_SHORT_ADDR_NONE;
 	u16 ref = 0;
@@ -512,7 +512,7 @@ void nwk_rejoinReqCmd(nwk_rx_t *rx, const nwkCmd_t *cmd)
 
 	if (status == MAC_SUCCESS) {
 		if (old != NULL && sameDeviceType(old, &cap)) {
-			addr = tl_zbshortAddrByIdx(old->addrmapIdx);
+			addr = nwk_nbShort(old);
 		} else {
 			if (old != NULL) {
 				nwk_neighborPurge(old);
@@ -527,12 +527,8 @@ void nwk_rejoinReqCmd(nwk_rx_t *rx, const nwkCmd_t *cmd)
 				e.incomingFrameCnt = frameCnt;
 				e.keySeqNum = keySeq;
 			}
-			ent = tl_zbNeighborTableUpdate(&e, 0);
-			if (ent == NULL) {
+			if (!childAdd(&e, secured)) {
 				status = MAC_STA_PAN_AT_CAPACITY;
-			} else if (secured && relationship == NEIGHBOR_IS_CHILD &&
-				   ent->deviceType == NWK_DEVICE_TYPE_ED) {
-				nwk_neighborStore(ent);
 			}
 		}
 	}
@@ -550,14 +546,13 @@ void nwk_rejoinReqCmd(nwk_rx_t *rx, const nwkCmd_t *cmd)
 	/* Everything needed is copied: the request buffer is released. */
 	zb_buf_free(rx->buf);
 
-	memset(&rsp, 0, sizeof(rsp));
-	rsp.cmdId = NWK_CMD_REJOIN_RESPONSE;
+	nwk_cmdClear(&rsp, NWK_CMD_REJOIN_RESPONSE);
 	rsp.rejoinRsp.nwkAddr = addr;
 	rsp.rejoinRsp.rejoinStatus = status;
 
 	/* Radius 1, both addresses; security as in the request. */
-	nwk_cmdHdrInit(&h, src, 1, ext);
-	if (!nwk_cmdFrame(&f, &h, &rsp, NWK_INTERNAL_REJOIN_RESP_CMD_HANDLE)) {
+
+	if (!nwk_cmdNew(&f, src, 1, ext, &rsp, NWK_INTERNAL_REJOIN_RESP_CMD_HANDLE)) {
 		return;
 	}
 	f.flags = secured ? NWK_TXF_SECURE : 0;

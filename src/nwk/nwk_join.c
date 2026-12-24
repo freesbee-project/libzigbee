@@ -54,84 +54,49 @@ static struct {
 	u16 origShort;
 } _attribute_aligned_(4) g_join;
 
-static ev_timer_event_t g_waitEvt; /* end of the rejoin response wait */
-static ev_timer_event_t g_pollEvt; /* data polls during the wait */
-static u32 g_pollMs;
+static ev_timer_event_t g_waitEvt; /* rejoin response wait, with the data polls */
+static u32 g_waitLeft;             /* ms of the wait behind the running period */
+static u32 g_pollMs;               /* 0: the receiver is on, no polls */
 /* Set while a timer callback runs: the callback's own timer is not stopped
  * from inside it (its return value stops it). */
 static bool g_waitFiring;
-static bool g_pollFiring;
 
 static void rejoinNext(void);
 
 /* ---- helpers ------------------------------------------------------------ */
 
-static void timerStop(ev_timer_event_t *t)
-{
-	if (ev_timer_exist(t)) {
-		ev_unon_timer(t);
-	}
-}
-
-static int joinPollCb(void *data);
 static int joinWaitCb(void *data);
 
 static void stopWait(void)
 {
-	if (!g_waitFiring) {
-		timerStop(&g_waitEvt);
+	if (!g_waitFiring && ev_timer_exist(&g_waitEvt)) {
+		ev_unon_timer(&g_waitEvt);
 	}
 }
 
-static void stopPoll(void)
+/* The next period of the wait: up to the next poll or the end. */
+static u32 waitPeriod(void)
 {
-	if (!g_pollFiring) {
-		timerStop(&g_pollEvt);
-	}
+	u32 ms = (g_pollMs != 0 && g_pollMs < g_waitLeft) ? g_pollMs : g_waitLeft;
+
+	g_waitLeft -= ms;
+	return ms;
 }
 
-static void waitTimerStart(u32 ms)
+static void waitTimerStart(u32 ms, u32 pollMs)
 {
-	timerStop(&g_waitEvt);
+	stopWait();
+	g_waitLeft = ms;
+	g_pollMs = pollMs;
 	g_waitEvt.cb = joinWaitCb;
 	g_waitEvt.data = NULL;
-	ev_on_timer(&g_waitEvt, ms);
-}
-
-static void pollTimerStart(u32 ms)
-{
-	timerStop(&g_pollEvt);
-	g_pollEvt.cb = joinPollCb;
-	g_pollEvt.data = NULL;
-	ev_on_timer(&g_pollEvt, ms);
+	ev_on_timer(&g_waitEvt, waitPeriod());
 }
 
 /* macResponseWaitTime, 15.36 ms per unit, rounded up. */
 static u32 respWaitMs(void)
 {
 	return ((u32)g_zbMacPib.respWaitTime * 15360u + 999u) / 1000u;
-}
-
-static bool extZero(const u8 *ext)
-{
-	u8 i;
-
-	for (i = 0; i < sizeof(extPANId_t); i++) {
-		if (ext[i] != 0) {
-			return FALSE;
-		}
-	}
-	return TRUE;
-}
-
-static u8 chanCount(u32 m)
-{
-	u8 n = 0;
-
-	for (; m != 0; m &= m - 1) {
-		n++;
-	}
-	return n;
 }
 
 /* Highest channel of the mask, 0 when none. */
@@ -156,20 +121,7 @@ static bool updateOlder(u8 a, u8 b)
 /* Security of the rejoin request and response (nwk-frames.md 3.7). */
 static bool joinSecure(void)
 {
-	u8 i;
-
-	if (SS_IB().securityLevel == 0 || !g_join.secure) {
-		return FALSE;
-	}
-	if (SS_IB().activeSecureMaterialIndex >= SECUR_N_SECUR_MATERIAL) {
-		return FALSE;
-	}
-	for (i = 0; i < sizeof(SS_IB().nwkSecurMaterialSet[0].key); i++) {
-		if (SS_IB().nwkSecurMaterialSet[SS_IB().activeSecureMaterialIndex].key[i] != 0) {
-			return TRUE;
-		}
-	}
-	return FALSE;
+	return g_join.secure && nwk_keyUsable();
 }
 
 static void ownPanSet(u16 pan)
@@ -188,17 +140,9 @@ static void ownShortSet(u16 addr)
 
 /* NLME-JOIN.confirm. Ends the join: the request buffer goes to ZDO, the
  * state of the join is cleared. */
-static void joinFinish(u8 status, u16 nwkAddr, u8 channel, const u8 *extPan)
+static void joinCnfPost(zb_buf_t *buf, u8 status, u16 nwkAddr, u8 channel, const u8 *extPan)
 {
-	zb_buf_t *buf = g_join.buf;
 	nlme_join_cnf_t cnf;
-
-	stopWait();
-	stopPoll();
-	if (g_zbNwkCtx.state == NLME_STATE_REJOIN || g_zbNwkCtx.state == NLME_STATE_DIRECT_JOIN) {
-		g_zbNwkCtx.state = NLME_STATE_IDLE;
-	}
-	memset(&g_join, 0, sizeof g_join);
 
 	memset(&cnf, 0, sizeof cnf);
 	cnf.nwkAddr = nwkAddr;
@@ -211,22 +155,22 @@ static void joinFinish(u8 status, u16 nwkAddr, u8 channel, const u8 *extPan)
 	TL_SCHEDULE_TASK(zdo_nlmeJoinCnf, buf);
 }
 
+static void joinFinish(u8 status, u16 nwkAddr, u8 channel, const u8 *extPan)
+{
+	zb_buf_t *buf = g_join.buf;
+
+	stopWait();
+	if (g_zbNwkCtx.state == NLME_STATE_REJOIN || g_zbNwkCtx.state == NLME_STATE_DIRECT_JOIN) {
+		g_zbNwkCtx.state = NLME_STATE_IDLE;
+	}
+	memset(&g_join, 0, sizeof g_join);
+	joinCnfPost(buf, status, nwkAddr, channel, extPan);
+}
+
 /* A failed join: the own network values as they are now. */
 static void joinFail(u8 status)
 {
 	joinFinish(status, g_zbNIB.nwkAddr, 0, NULL);
-}
-
-/* A request refused before any work: its buffer is the confirm. */
-static void joinReject(zb_buf_t *buf, u8 status)
-{
-	nlme_join_cnf_t cnf;
-
-	memset(&cnf, 0, sizeof cnf);
-	cnf.nwkAddr = g_zbNIB.nwkAddr;
-	cnf.status = status;
-	memcpy(buf->buf, &cnf, sizeof cnf);
-	TL_SCHEDULE_TASK(zdo_nlmeJoinCnf, buf);
 }
 
 /* ---- discovery table candidates ----------------------------------------- */
@@ -247,7 +191,7 @@ static bool candEligible(const tl_zb_addition_neighbor_entry_t *e, bool rejoin)
 	if (!e->permitJoining) {
 		return FALSE;
 	}
-	return extZero(g_join.reqExt) ||
+	return ZB_IS_64BIT_ADDR_ZERO(g_join.reqExt) ||
 	       memcmp(e->extPanId, g_join.reqExt, sizeof(extPANId_t)) == 0;
 }
 
@@ -272,15 +216,6 @@ static bool candUpdateOk(const tl_zb_addition_neighbor_entry_t *e, bool rejoin)
 	return TRUE;
 }
 
-static u8 candCost(const tl_zb_addition_neighbor_entry_t *e)
-{
-	tl_zb_normal_neighbor_entry_t t;
-
-	memset(&t, 0, sizeof t);
-	t.lqi = e->lqi;
-	return nwk_linkCost(&t);
-}
-
 /* Highest LQI among the eligible candidates; with cheap only those whose link
  * cost is at most JOIN_COST_FIRST. */
 static tl_zb_addition_neighbor_entry_t *candBest(bool rejoin, bool cheap)
@@ -295,7 +230,7 @@ static tl_zb_addition_neighbor_entry_t *candBest(bool rejoin, bool cheap)
 		if (!candEligible(e, rejoin) || !candUpdateOk(e, rejoin)) {
 			continue;
 		}
-		if (cheap && candCost(e) > JOIN_COST_FIRST) {
+		if (cheap && nwk_lqiCost(e->lqi) > JOIN_COST_FIRST) {
 			continue;
 		}
 		if (best == NULL || e->lqi > best->lqi) {
@@ -318,8 +253,8 @@ static tl_zb_addition_neighbor_entry_t *candPrevParent(void)
 	if (p == NULL) {
 		return NULL;
 	}
-	ps = tl_zbshortAddrByIdx(p->addrmapIdx);
-	tl_zbExtAddrByIdx(p->addrmapIdx, pe);
+	ps = nwk_nbShort(p);
+	nwk_nbExt(p, pe);
 	for (i = 0; i < n; i++) {
 		e = tl_zbAdditionNeighborEntryGetFromIdx(i);
 		if ((e->addrMode == ADDR_MODE_EXT &&
@@ -370,37 +305,49 @@ static void joinPollSend(void)
 	}
 }
 
-static int joinPollCb(void *data)
-{
-	int again;
-
-	(void)data;
-	if (!g_join.active || g_join.phase != JP_RSP_WAIT || g_zbMacPib.rxOnWhenIdle) {
-		return -1;
-	}
-	g_pollFiring = TRUE;
-	joinPollSend();
-	again = (int)g_pollMs;
-	g_pollFiring = FALSE;
-	return again;
-}
-
 static int joinWaitCb(void *data)
 {
+	int again = -1;
+
 	(void)data;
 	g_waitFiring = TRUE;
-	timerStop(&g_pollEvt);
 	if (g_join.active && g_join.phase == JP_RSP_WAIT) {
-		g_join.phase = JP_NONE;
-		g_join.lastStatus = NWK_STATUS_NOT_PERMITTED;
-		if (g_join.abort) {
-			joinFail(NWK_STATUS_INVALID_REQUEST);
+		if (g_waitLeft != 0) {
+			if (g_pollMs != 0 && !g_zbMacPib.rxOnWhenIdle) {
+				joinPollSend();
+			}
+			again = (int)waitPeriod();
 		} else {
-			rejoinNext();
+			g_join.phase = JP_NONE;
+			g_join.lastStatus = NWK_STATUS_NOT_PERMITTED;
+			if (g_join.abort) {
+				joinFail(NWK_STATUS_INVALID_REQUEST);
+			} else {
+				rejoinNext();
+			}
 		}
 	}
 	g_waitFiring = FALSE;
-	return -1;
+	return again;
+}
+
+/* Puts the parent into the address map and the neighbour table. ne holds
+ * depth, device type and LQI. Ends the join when a table is full. */
+static bool parentAdd(u16 shortAddr, u8 *ext, tl_zb_normal_neighbor_entry_t *ne)
+{
+	u16 ref = 0;
+
+	if (tl_zbNwkAddrMapAdd(shortAddr, ext, &ref) == NWK_STATUS_SUCCESS) {
+		ne->addrmapIdx = ref;
+		ne->relationship = NEIGHBOR_IS_PARENT;
+		ne->rxOnWhileIdle = g_zbMacPib.rxOnWhenIdle;
+		ne->outgoingCost = nwk_linkCost(ne);
+		if (tl_zbNeighborTableUpdate(ne, 0) != NULL) {
+			return TRUE;
+		}
+	}
+	joinFail(NWK_STATUS_NEIGHBOR_TABLE_FULL);
+	return FALSE;
 }
 
 /* ---- association (method 0) --------------------------------------------- */
@@ -471,24 +418,14 @@ static void assocSucceeded(const zb_mlme_associate_conf_t *c)
 	tl_zb_addition_neighbor_entry_t *ad = g_join.cand;
 	tl_zb_normal_neighbor_entry_t ne;
 	addrExt_t pext;
-	u16 ref = 0;
 	u8 depth;
 
 	memcpy(pext, c->parentAddress, sizeof(addrExt_t));
-	if (tl_zbNwkAddrMapAdd(ad->shortAddr, pext, &ref) != NWK_STATUS_SUCCESS) {
-		joinFail(NWK_STATUS_NEIGHBOR_TABLE_FULL);
-		return;
-	}
 	memset(&ne, 0, sizeof ne);
-	ne.addrmapIdx = ref;
-	ne.relationship = NEIGHBOR_IS_PARENT;
 	ne.deviceType = ad->deviceType;
-	ne.rxOnWhileIdle = g_zbMacPib.rxOnWhenIdle;
 	ne.lqi = ad->lqi;
 	ne.depth = ad->depth;
-	ne.outgoingCost = nwk_linkCost(&ne);
-	if (tl_zbNeighborTableUpdate(&ne, 0) == NULL) {
-		joinFail(NWK_STATUS_NEIGHBOR_TABLE_FULL);
+	if (!parentAdd(ad->shortAddr, pext, &ne)) {
 		return;
 	}
 
@@ -545,7 +482,6 @@ static void orphanDone(u8 status, u32 unscanned)
 	tl_zb_normal_neighbor_entry_t *prev = nwk_parentGet();
 	tl_zb_normal_neighbor_entry_t ne;
 	bool changed;
-	u16 ref = 0;
 
 	if (status != MAC_SUCCESS) {
 		joinFail(NWK_STATUS_NO_NETWORKS);
@@ -562,34 +498,24 @@ static void orphanDone(u8 status, u32 unscanned)
 
 	parentShort = g_zbMacPib.coordShortAddress;
 	memcpy(parentExt, g_zbMacPib.coordExtAddress, sizeof(addrExt_t));
-	changed = prev == NULL || tl_zbshortAddrByIdx(prev->addrmapIdx) != parentShort;
+	changed = prev == NULL || nwk_nbShort(prev) != parentShort;
 	if (!changed) {
 		parentDepth = prev->depth;
 	}
 
 	ownPanSet(g_zbMacPib.panId);
 	ownShortSet(g_zbMacPib.shortAddress);
-	if (!extZero(g_join.reqExt)) {
+	if (!ZB_IS_64BIT_ADDR_ZERO(g_join.reqExt)) {
 		memcpy(g_zbNIB.extPANId, g_join.reqExt, sizeof(extPANId_t));
 	}
 
 	if (changed && prev != NULL) {
 		tl_zbNeighborTableDelete(prev);
 	}
-	if (tl_zbNwkAddrMapAdd(parentShort, parentExt, &ref) != NWK_STATUS_SUCCESS) {
-		joinFail(NWK_STATUS_NEIGHBOR_TABLE_FULL);
-		return;
-	}
 	memset(&ne, 0, sizeof ne);
-	ne.addrmapIdx = ref;
-	ne.relationship = NEIGHBOR_IS_PARENT;
 	ne.deviceType = parentShort == 0 ? NWK_DEVICE_TYPE_COORDINATOR : NWK_DEVICE_TYPE_ROUTER;
-	ne.rxOnWhileIdle = g_zbMacPib.rxOnWhenIdle;
-	ne.lqi = 0;
 	ne.depth = parentShort == 0 ? 0 : parentDepth;
-	ne.outgoingCost = nwk_linkCost(&ne);
-	if (tl_zbNeighborTableUpdate(&ne, 0) == NULL) {
-		joinFail(NWK_STATUS_NEIGHBOR_TABLE_FULL);
+	if (!parentAdd(parentShort, parentExt, &ne)) {
 		return;
 	}
 	g_zbMacPib.coordShortAddress = parentShort;
@@ -640,8 +566,7 @@ static void rejoinNext(void)
 		}
 		g_zbNIB.parentInfo = 0;
 
-		memset(&cmd, 0, sizeof cmd);
-		cmd.cmdId = NWK_CMD_REJOIN_REQUEST;
+		nwk_cmdClear(&cmd, NWK_CMD_REJOIN_REQUEST);
 		cmd.rejoinReq.capabilityInfo = g_join.cap;
 		cmd.rejoinReq.capabilityInfo.allocAddr = 0; /* self-selected address */
 		nwk_cmdHdrInit(&h, c->shortAddr, 1,
@@ -694,8 +619,7 @@ static void rejoinRspSolicited(nwk_rx_t *rx, const nwkCmd_t *cmd)
 	}
 	/* rx->buf holds the header: taken before it is released. */
 	memcpy(parentExt, rx->hdr.srcIeeeAddr, sizeof(addrExt_t));
-	timerStop(&g_waitEvt);
-	timerStop(&g_pollEvt);
+	stopWait();
 	g_join.phase = JP_NONE;
 	zb_buf_free(rx->buf);
 
@@ -710,24 +634,15 @@ static void rejoinRspSolicited(nwk_rx_t *rx, const nwkCmd_t *cmd)
 	}
 
 	prev = nwk_parentGet();
-	changed = prev == NULL || tl_zbshortAddrByIdx(prev->addrmapIdx) != c->shortAddr;
+	changed = prev == NULL || nwk_nbShort(prev) != c->shortAddr;
 	if (changed && prev != NULL) {
 		tl_zbNeighborTableDelete(prev);
 	}
-	if (tl_zbNwkAddrMapAdd(c->shortAddr, parentExt, &ref) != NWK_STATUS_SUCCESS) {
-		joinFail(NWK_STATUS_NEIGHBOR_TABLE_FULL);
-		return;
-	}
 	memset(&ne, 0, sizeof ne);
-	ne.addrmapIdx = ref;
-	ne.relationship = NEIGHBOR_IS_PARENT;
 	ne.deviceType = c->deviceType;
-	ne.rxOnWhileIdle = g_zbMacPib.rxOnWhenIdle;
 	ne.lqi = c->lqi;
 	ne.depth = c->depth;
-	ne.outgoingCost = nwk_linkCost(&ne);
-	if (tl_zbNeighborTableUpdate(&ne, 0) == NULL) {
-		joinFail(NWK_STATUS_NEIGHBOR_TABLE_FULL);
+	if (!parentAdd(c->shortAddr, parentExt, &ne)) {
 		return;
 	}
 
@@ -786,6 +701,7 @@ void nwk_rejoinRspCmd(nwk_rx_t *rx, const nwkCmd_t *cmd)
 void nwk_rejoinReqDone(zb_buf_t *buf, u8 status)
 {
 	u32 waitMs;
+	u32 pollMs;
 
 	zb_buf_free(buf);
 	if (!g_join.active || g_join.method != NLME_REJOIN_METHOD_REJOIN ||
@@ -803,13 +719,13 @@ void nwk_rejoinReqDone(zb_buf_t *buf, u8 status)
 	}
 	g_join.phase = JP_RSP_WAIT;
 	waitMs = respWaitMs();
-	waitTimerStart(waitMs);
+	pollMs = 0;
 	if (!g_zbMacPib.rxOnWhenIdle) {
 		/* Polls more than once in the wait (nwk-join.md 3.3). */
-		g_pollMs = waitMs / 4 < 10 ? 10 : waitMs / 4;
+		pollMs = waitMs / 4 < 10 ? 10 : waitMs / 4;
 		joinPollSend();
-		pollTimerStart(g_pollMs);
 	}
+	waitTimerStart(waitMs, pollMs);
 }
 
 /* ---- scan confirms ------------------------------------------------------ */
@@ -861,16 +777,9 @@ void nwk_joinScanCnf(zb_buf_t *buf)
 /* Sends the scan request for the join in the request buffer. */
 static bool joinScanPost(u32 chans, u8 scanType, u8 duration)
 {
-	zb_mac_mlme_scan_req_t sr;
-
-	memset(&sr, 0, sizeof sr);
-	sr.scanChannels = chans;
-	sr.scanType = scanType;
-	sr.scanDuration = duration;
-	memcpy(g_join.buf->buf, &sr, sizeof sr);
 	g_join.bufInMac = TRUE;
 	g_join.phase = JP_SCAN;
-	if (tl_zbMacScanRequest(g_join.buf) == ZB_RET_OK) {
+	if (nwk_macScan(g_join.buf, chans, scanType, duration)) {
 		return TRUE;
 	}
 	g_join.bufInMac = FALSE;
@@ -883,11 +792,12 @@ void tl_zbNwkNlmeJoinRequestHandler(void *arg)
 {
 	zb_buf_t *buf = (zb_buf_t *)arg;
 	nlme_join_req_t req;
+	u32 chans;
 	u8 status = NWK_STATUS_SUCCESS;
 
 	memcpy(&req, buf->buf, sizeof req);
 	if (g_zbNwkCtx.state != NLME_STATE_IDLE || g_join.active) {
-		joinReject(buf, NWK_STATUS_INVALID_REQUEST);
+		joinCnfPost(buf, NWK_STATUS_INVALID_REQUEST, g_zbNIB.nwkAddr, 0, NULL);
 		return;
 	}
 	switch (req.rejoinNwk) {
@@ -901,16 +811,16 @@ void tl_zbNwkNlmeJoinRequestHandler(void *arg)
 		break;
 	case NLME_REJOIN_METHOD_CHANGE_CHANNEL:
 		/* Not supported (nwk-join.md 3). */
-		status = chanCount(req.scanChannels & ZB_TRANSCEIVER_ALL_CHANNELS_MASK) > 1
-				 ? NWK_STATUS_INVALID_REQUEST
-				 : NWK_STATUS_UNSUPPORTED_ATTRIBUTE;
+		chans = req.scanChannels & ZB_TRANSCEIVER_ALL_CHANNELS_MASK;
+		status = (chans & (chans - 1)) != 0 ? NWK_STATUS_INVALID_REQUEST
+						    : NWK_STATUS_UNSUPPORTED_ATTRIBUTE;
 		break;
 	default:
 		status = NWK_STATUS_INVALID_PARAMETER;
 		break;
 	}
 	if (status != NWK_STATUS_SUCCESS) {
-		joinReject(buf, status);
+		joinCnfPost(buf, status, g_zbNIB.nwkAddr, 0, NULL);
 		return;
 	}
 
@@ -954,7 +864,6 @@ void tl_zbNwkNlmeJoinRequestHandler(void *arg)
 void nwk_joinAbort(void)
 {
 	stopWait();
-	stopPoll();
 	if (!g_join.active) {
 		return;
 	}

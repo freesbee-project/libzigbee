@@ -153,8 +153,7 @@ static void txNoRoute(nwk_frame_t *f, u16 macSrc)
 	/* A group frame in transit without a route is discarded (R22 3.6.6.4);
 	 * one of an end device child is discovered for, like its unicasts. */
 	if (!own && f->hdr.frameControl.multicastFlg && nwk_childGet(macSrc) == NULL) {
-		nwk_txDone(f->buf, f->handle, NWK_STATUS_ROUTE_ERROR, dst, ZBI_ADDR_NONE, own);
-		return;
+		goto fail;
 	}
 	if (f->hdr.frameControl.discRoute) {
 		if (nwk_pendAdd(f, !own, macSrc)) {
@@ -164,8 +163,7 @@ static void txNoRoute(nwk_frame_t *f, u16 macSrc)
 			return;
 		}
 		/* No room to wait: the frame is confirmed or dropped. */
-		nwk_txDone(f->buf, f->handle, NWK_STATUS_ROUTE_ERROR, dst, ZBI_ADDR_NONE, own);
-		return;
+		goto fail;
 	}
 	/* A failed status or route record command is not reported
 	 * (nwk-frames.md 3.3). */
@@ -174,6 +172,7 @@ static void txNoRoute(nwk_frame_t *f, u16 macSrc)
 	      (f->payload[0] == NWK_CMD_NETWORK_STATUS || f->payload[0] == NWK_CMD_ROUTE_RECORD))) {
 		nwk_statusSend(f->hdr.srcAddr, NWK_COMMAND_STATUS_NO_ROUTE_AVAILABLE, dst);
 	}
+fail:
 	nwk_txDone(f->buf, f->handle, NWK_STATUS_ROUTE_ERROR, dst, ZBI_ADDR_NONE, own);
 }
 #endif

@@ -1,4 +1,4 @@
-/* SOURCES: src/nwk/nwk_parent.c
+/* SOURCES: src/nwk/nwk_parent.c src/nwk/nwk_util.c
  * ROLE: router */
 /* A rejoin keeps the frame counter of a known neighbour, and a sleeping device
  * gets its response indirectly (R22 4.3.1.2, 3.6.1.4.2). */

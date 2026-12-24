@@ -130,9 +130,7 @@ static void rxRelay(nwk_rx_t *rx)
 	    rx->payload[0] == NWK_CMD_NETWORK_STATUS &&
 	    (rx->payload[1] == NWK_COMMAND_STATUS_NONE_TREE_LINK_FAILURE ||
 	     rx->payload[1] == NWK_COMMAND_STATUS_TREE_LINK_FAILURE)) {
-		tl_zb_normal_neighbor_entry_t *c = nwk_childGet(rx->hdr.dstAddr);
-
-		if (c != NULL && c->deviceType == NWK_DEVICE_TYPE_ED) {
+		if (nwk_edChildGet(rx->hdr.dstAddr)) {
 			nwk_routeLinkFailed(zbi_get16(rx->payload + 2));
 		}
 	}
@@ -147,16 +145,14 @@ static void rxRelay(nwk_rx_t *rx)
 static void rxSendLeave(u16 dst)
 {
 	nwk_frame_t f;
-	nwk_hdr_t h;
 	nwkCmd_t cmd;
 
-	memset(&cmd, 0, sizeof cmd);
-	cmd.cmdId = NWK_CMD_LEAVE;
+	nwk_cmdClear(&cmd, NWK_CMD_LEAVE);
 	cmd.leave.options.request = 1;
 	cmd.leave.options.rejoin = 1;
 	cmd.leave.options.removeChildren = 0;
-	nwk_cmdHdrInit(&h, dst, 1, NULL);
-	if (nwk_cmdFrame(&f, &h, &cmd, NWK_INTERNAL_LEAVE_REQ_CMD_HANDLE)) {
+
+	if (nwk_cmdNew(&f, dst, 1, NULL, &cmd, NWK_INTERNAL_LEAVE_REQ_CMD_HANDLE)) {
 		nwk_unicastSend(&f, FALSE, 0);
 	}
 }
@@ -199,6 +195,28 @@ void nwk_dataIndicate(nwk_rx_t *rx)
 	tl_zbTaskPost(aps_nwk_data_indication_cb, buf);
 }
 
+typedef void (*rxCmdFn_t)(nwk_rx_t *rx, const nwkCmd_t *cmd);
+
+/* Indexed by command identifier; NULL: not processed by this role. */
+static const rxCmdFn_t rxCmdFn[] = {
+	[NWK_CMD_LEAVE] = nwk_leaveCmd,
+	[NWK_CMD_NETWORK_STATUS] = nwk_statusCmd,
+	[NWK_CMD_REJOIN_RESPONSE] = nwk_rejoinRspCmd,
+	[NWK_CMD_NETWORK_UPDATE] = nwk_updateCmd,
+#if ZB_ROUTER_ROLE
+	[NWK_CMD_ROUTE_REQUEST] = nwk_routeReqCmd,
+	[NWK_CMD_ROUTE_REPLY] = nwk_routeReplyCmd,
+	[NWK_CMD_ROUTE_RECORD] = nwk_routeRecordCmd,
+	[NWK_CMD_REJOIN_REQUEST] = nwk_rejoinReqCmd,
+	[NWK_CMD_LINK_STATUS] = nwk_linkStatusCmd,
+	[NWK_CMD_NETWORK_REPORT] = nwk_reportCmd,
+	[NWK_CMD_ENDDEVTIMEOUT_REQUEST] = nwk_edTimeoutReqCmd,
+#endif
+#if ZB_ED_ROLE
+	[NWK_CMD_ENDDEVTIMEOUT_RESPONSE] = nwk_edTimeoutRspCmd,
+#endif
+};
+
 void nwk_cmdDispatch(nwk_rx_t *rx)
 {
 	nwkCmd_t cmd;
@@ -207,52 +225,11 @@ void nwk_cmdDispatch(nwk_rx_t *rx)
 		rxDrop(rx->buf, TRUE);
 		return;
 	}
-	switch (cmd.cmdId) {
-	case NWK_CMD_LEAVE:
-		nwk_leaveCmd(rx, &cmd);
-		return;
-	case NWK_CMD_NETWORK_STATUS:
-		nwk_statusCmd(rx, &cmd);
-		return;
-	case NWK_CMD_REJOIN_RESPONSE:
-		nwk_rejoinRspCmd(rx, &cmd);
-		return;
-	case NWK_CMD_NETWORK_UPDATE:
-		nwk_updateCmd(rx, &cmd);
-		return;
-#if ZB_ROUTER_ROLE
-	case NWK_CMD_ROUTE_REQUEST:
-		nwk_routeReqCmd(rx, &cmd);
-		return;
-	case NWK_CMD_ROUTE_REPLY:
-		nwk_routeReplyCmd(rx, &cmd);
-		return;
-	case NWK_CMD_ROUTE_RECORD:
-		nwk_routeRecordCmd(rx, &cmd);
-		return;
-	case NWK_CMD_REJOIN_REQUEST:
-		nwk_rejoinReqCmd(rx, &cmd);
-		return;
-	case NWK_CMD_LINK_STATUS:
-		nwk_linkStatusCmd(rx, &cmd);
-		return;
-	case NWK_CMD_NETWORK_REPORT:
-		nwk_reportCmd(rx, &cmd);
-		return;
-	case NWK_CMD_ENDDEVTIMEOUT_REQUEST:
-		nwk_edTimeoutReqCmd(rx, &cmd);
-		return;
-#endif
-#if ZB_ED_ROLE
-	case NWK_CMD_ENDDEVTIMEOUT_RESPONSE:
-		nwk_edTimeoutRspCmd(rx, &cmd);
-		return;
-#endif
-	default:
-		/* Unknown identifier, or one this role does not process. */
+	if (cmd.cmdId >= ARRAY_SIZE(rxCmdFn) || rxCmdFn[cmd.cmdId] == NULL) {
 		rxDrop(rx->buf, FALSE);
 		return;
 	}
+	rxCmdFn[cmd.cmdId](rx, &cmd);
 }
 
 void tl_zbMacMcpsDataIndicationHandler(void *arg)
@@ -513,9 +490,9 @@ void tl_zbMacMcpsDataIndicationHandler(void *arg)
 	 * (R22 3.6.2.3). */
 	if (rx.macSrc != src && !ZB_NWK_IS_ADDRESS_BROADCAST(dst) &&
 	    !rx.hdr.frameControl.multicastFlg) {
-		tl_zb_normal_neighbor_entry_t *c = nwk_childGet(src);
+		tl_zb_normal_neighbor_entry_t *c = nwk_edChildGet(src);
 
-		if (c && c->deviceType == NWK_DEVICE_TYPE_ED) {
+		if (c) {
 			nwk_neighborPurge(c);
 		}
 	}

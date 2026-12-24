@@ -242,7 +242,7 @@ static bool brcAllHeard(u8 i)
 			continue;
 		}
 		known++;
-		shortAddr = tl_zbshortAddrByIdx(e->addrmapIdx);
+		shortAddr = nwk_nbShort(e);
 		for (k = 0; k < p->heardNum && !found; k++) {
 			found = p->heard[k] == shortAddr;
 		}
@@ -363,7 +363,7 @@ static void brcTickOne(u8 i)
 
 			p->childIdx++;
 			if (e != NULL && brcSleepyChild(e) && e != r->edEntry) {
-				sent = brcSendCopy(i, tl_zbshortAddrByIdx(e->addrmapIdx));
+				sent = brcSendCopy(i, nwk_nbShort(e));
 			}
 		}
 		if (!sent || p->childIdx >= cnt) {
@@ -609,9 +609,7 @@ void nwk_brcClear(void)
 	u8 i, n = brcNum();
 
 #if ZB_ROUTER_ROLE
-	if (ev_timer_exist(&brcTimer)) {
-		ev_unon_timer(&brcTimer);
-	}
+	nwk_timerStop(&brcTimer);
 #endif
 	for (i = 0; i < n; i++) {
 		brcRelease(i);

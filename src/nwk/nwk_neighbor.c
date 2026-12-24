@@ -136,7 +136,7 @@ static tl_zb_normal_neighbor_entry_t *nbFindExt(const u8 *ext)
 		return NULL;
 	}
 	for (e = g_zb_neighborTbl.activeHead; e; e = e->activeNext) {
-		tl_zbExtAddrByIdx(e->addrmapIdx, a);
+		nwk_nbExt(e, a);
 		if (ZB_64BIT_ADDR_CMP(a, ext)) {
 			return e;
 		}
@@ -153,7 +153,7 @@ static tl_zb_normal_neighbor_entry_t *nbFindShort(u16 shortAddr)
 		return NULL;
 	}
 	for (e = g_zb_neighborTbl.activeHead; e; e = e->activeNext) {
-		if (tl_zbshortAddrByIdx(e->addrmapIdx) == shortAddr) {
+		if (nwk_nbShort(e) == shortAddr) {
 			return e;
 		}
 	}
@@ -176,7 +176,7 @@ static tl_zb_normal_neighbor_entry_t *nbVictim(bool allowKnownCost)
 			continue;
 		}
 #if ZB_ROUTER_ROLE
-		if (nwk_routeUsesNeighbor(tl_zbshortAddrByIdx(e->addrmapIdx))) {
+		if (nwk_routeUsesNeighbor(nwk_nbShort(e))) {
 			continue;
 		}
 #endif
@@ -231,48 +231,38 @@ tl_zb_normal_neighbor_entry_t *tl_zbNeighborTableUpdate(tl_zb_normal_neighbor_en
 		return NULL;
 	}
 
-	/* Overwrite the record of the same address map entry. */
+	/* Overwrite the record of the same address map entry, else take one. */
 	dst = nbFindAddrIdx(entry->addrmapIdx);
-	if (dst) {
-		if (nbEDChild(entry) && !nbEDChild(dst) &&
-		    g_zb_neighborTbl.childrenNum >= TL_ZB_CHILD_TABLE_SIZE) {
-			return NULL;
-		}
-		rec = *entry;
-		rec.freeNext = NULL;
-		rec.activeNext = dst->activeNext;
-		rec.used = 1;
-		*dst = rec;
-		nbRecount();
-		return dst;
-	}
-
-	if (nbEDChild(entry) && g_zb_neighborTbl.childrenNum >= TL_ZB_CHILD_TABLE_SIZE) {
+	if (nbEDChild(entry) && !(dst && nbEDChild(dst)) &&
+	    g_zb_neighborTbl.childrenNum >= TL_ZB_CHILD_TABLE_SIZE) {
 		return NULL;
 	}
-	dst = nbTake();
 	if (!dst) {
-		victim = nbVictim(delete != 0);
-		if (!victim) {
-			return NULL;
-		}
-		if (nbStale(victim)) {
-			g_sysDiags.neighborStale++;
-		}
-		tl_zbNeighborTableDelete(victim);
 		dst = nbTake();
 		if (!dst) {
-			return NULL;
+			victim = nbVictim(delete != 0);
+			if (!victim) {
+				return NULL;
+			}
+			if (nbStale(victim)) {
+				g_sysDiags.neighborStale++;
+			}
+			tl_zbNeighborTableDelete(victim);
+			dst = nbTake();
+			if (!dst) {
+				return NULL;
+			}
 		}
+		dst->activeNext = g_zb_neighborTbl.activeHead;
+		g_zb_neighborTbl.activeHead = dst;
+		g_sysDiags.neighborAdded++;
 	}
 
 	rec = *entry;
 	rec.freeNext = NULL;
+	rec.activeNext = dst->activeNext;
 	rec.used = 1;
 	*dst = rec;
-	dst->activeNext = g_zb_neighborTbl.activeHead;
-	g_zb_neighborTbl.activeHead = dst;
-	g_sysDiags.neighborAdded++;
 	nbRecount();
 	return dst;
 }
@@ -301,7 +291,7 @@ tl_zb_normal_neighbor_entry_t *tl_zbNeighborTableSearchFromExtAddr(u16 *shortAdd
 
 	if (e) {
 		if (shortAddr) {
-			*shortAddr = tl_zbshortAddrByIdx(e->addrmapIdx);
+			*shortAddr = nwk_nbShort(e);
 		}
 		if (idx) {
 			*idx = e->addrmapIdx;
@@ -316,7 +306,7 @@ tl_zb_normal_neighbor_entry_t *tl_zbNeighborTableSearchFromShortAddr(u16 shortAd
 	tl_zb_normal_neighbor_entry_t *e = nbFindShort(shortAddr);
 
 	if (e) {
-		tl_zbExtAddrByIdx(e->addrmapIdx, extAddr);
+		nwk_nbExt(e, extAddr);
 		if (idx) {
 			*idx = e->addrmapIdx;
 		}
@@ -350,7 +340,7 @@ u16 tl_zbNeighborParentShortAddrGet(void)
 {
 	tl_zb_normal_neighbor_entry_t *e = tl_zbNeighborTableSearchForParent();
 
-	return e ? tl_zbshortAddrByIdx(e->addrmapIdx) : ZB_UNKNOWN_SHORT_ADDR;
+	return e ? nwk_nbShort(e) : ZB_UNKNOWN_SHORT_ADDR;
 }
 
 tl_zb_normal_neighbor_entry_t *tl_zbNeighborEntryGetFromIdx(u8 idx)
@@ -446,8 +436,8 @@ void tl_childNodesListGet(u8 startIdx, nwk_childTableInfo_t *t)
 			continue;
 		}
 		if (seen >= startIdx) {
-			tl_zbExtAddrByIdx(e->addrmapIdx, t->list[count].extAddr);
-			t->list[count].nwkAddr = tl_zbshortAddrByIdx(e->addrmapIdx);
+			nwk_nbExt(e, t->list[count].extAddr);
+			t->list[count].nwkAddr = nwk_nbShort(e);
 			count++;
 		}
 		seen++;
@@ -465,20 +455,24 @@ tl_zb_normal_neighbor_entry_t *nwk_childGet(u16 shortAddr)
 	tl_zb_normal_neighbor_entry_t *e;
 
 	for (e = g_zb_neighborTbl.activeHead; e; e = e->activeNext) {
-		if (nbChildRel(e->relationship) &&
-		    tl_zbshortAddrByIdx(e->addrmapIdx) == shortAddr) {
+		if (nbChildRel(e->relationship) && nwk_nbShort(e) == shortAddr) {
 			return e;
 		}
 	}
 	return NULL;
 }
 
-u8 nwk_linkCost(const tl_zb_normal_neighbor_entry_t *e)
+u8 nwk_lqiCost(u8 lqi)
 {
 	if (g_zbNIB.reportConstantCost) {
 		return 7;
 	}
-	return rf_lqi2cost(e->lqi);
+	return rf_lqi2cost(lqi);
+}
+
+u8 nwk_linkCost(const tl_zb_normal_neighbor_entry_t *e)
+{
+	return nwk_lqiCost(e->lqi);
 }
 
 void nwk_neighborLqi(tl_zb_normal_neighbor_entry_t *e, u8 lqi)
@@ -502,18 +496,14 @@ void nwk_neighborPurge(tl_zb_normal_neighbor_entry_t *e)
 		return;
 	}
 	if (nbStoredInNv(e)) {
-		memset(&rec, 0, sizeof(rec));
-		rec.shortAddr = tl_zbshortAddrByIdx(e->addrmapIdx);
+		/* Only these three are read by the deletion. */
 		tl_zbExtAddrByIdx(e->addrmapIdx, rec.extAddr);
-		rec.depth = e->depth;
-		rec.rxOnWhileIdle = e->rxOnWhileIdle;
 		rec.deviceType = e->deviceType;
 		rec.relationship = e->relationship;
-		rec.used = 1;
 		nwk_nodeAddrInfoDelete(&rec);
 	}
 #if ZB_ROUTER_ROLE
-	nwk_routeNeighborStale(tl_zbshortAddrByIdx(e->addrmapIdx));
+	nwk_routeNeighborStale(nwk_nbShort(e));
 #endif
 	tl_zbNeighborTableDelete(e);
 }

@@ -45,9 +45,7 @@ static int linkTimerCb(void *data)
 
 void tl_zbNwkLinkStatusStop(void)
 {
-	if (ev_timer_exist(&linkTimer)) {
-		ev_unon_timer(&linkTimer);
-	}
+	nwk_timerStop(&linkTimer);
 }
 
 void tl_zbNwkLinkStatusStart(void)
@@ -76,7 +74,7 @@ static u8 lnkCollect(linkStatus_entry_t *list)
 			continue;
 		}
 		memset(&ent, 0, sizeof ent);
-		ent.neighborNwkAddr = tl_zbshortAddrByIdx(e->addrmapIdx);
+		ent.neighborNwkAddr = nwk_nbShort(e);
 		ent.linkStatus.incomingCost = nwk_linkCost(e);
 		ent.linkStatus.outingCost = e->outgoingCost;
 
@@ -139,8 +137,7 @@ void tl_zbNwkSendLinkStatus(void)
 		lastFrame = end == n;
 
 		nwk_cmdHdrInit(&h, NWK_BROADCAST_ROUTER_COORDINATOR, 1, NULL);
-		memset(&cmd, 0, sizeof cmd);
-		cmd.cmdId = NWK_CMD_LINK_STATUS;
+		nwk_cmdClear(&cmd, NWK_CMD_LINK_STATUS);
 		cmd.linkSt.options.entryCnt = cnt;
 		cmd.linkSt.options.firstFrame = start == 0;
 		cmd.linkSt.options.lastFrame = lastFrame;
@@ -156,11 +153,11 @@ void tl_zbNwkSendLinkStatus(void)
 	}
 }
 
-/* Own address listed or inside the range of the frame. */
-static void lnkRange(const nwkCmd_t *cmd, u16 own, bool *listed, u8 *listedCost, bool *inRange)
+/* Own address listed or inside the range of the frame. p: the entries. */
+static void lnkRange(const nwkCmd_t *cmd, const u8 *p, u16 own, bool *listed, u8 *listedCost,
+		     bool *inRange)
 {
 	u8 k, n = cmd->linkSt.options.entryCnt;
-	const linkStatus_entry_t *list = cmd->linkSt.linkStatusList;
 	bool first = cmd->linkSt.options.firstFrame != 0;
 	bool last = cmd->linkSt.options.lastFrame != 0;
 	u16 lo, hi;
@@ -168,9 +165,9 @@ static void lnkRange(const nwkCmd_t *cmd, u16 own, bool *listed, u8 *listedCost,
 	*listed = FALSE;
 	*listedCost = 0;
 	for (k = 0; k < n; k++) {
-		if (list[k].neighborNwkAddr == own) {
+		if (zbi_get16(p + LNK_ENTRY_LEN * k) == own) {
 			*listed = TRUE;
-			*listedCost = list[k].linkStatus.incomingCost;
+			*listedCost = p[LNK_ENTRY_LEN * k + 2] & 0x07;
 		}
 	}
 	/* A frame of no entries covers a range only when it has both flags. Its
@@ -180,8 +177,8 @@ static void lnkRange(const nwkCmd_t *cmd, u16 own, bool *listed, u8 *listedCost,
 		*inRange = FALSE;
 		return;
 	}
-	lo = first ? 0 : list[0].neighborNwkAddr;
-	hi = last ? 0xffffu : list[n - 1].neighborNwkAddr;
+	lo = first ? 0 : zbi_get16(p);
+	hi = last ? 0xffffu : zbi_get16(p + LNK_ENTRY_LEN * (n - 1));
 	*inRange = own >= lo && own <= hi;
 }
 
@@ -200,7 +197,7 @@ void nwk_linkStatusCmd(nwk_rx_t *rx, const nwkCmd_t *cmd)
 		zb_buf_free(rx->buf);
 		return;
 	}
-	lnkRange(cmd, own, &listed, &listedCost, &inRange);
+	lnkRange(cmd, rx->payload + LNK_CMD_OVERHEAD, own, &listed, &listedCost, &inRange);
 
 	e = nwk_neTblGetByShortAddr(src);
 	if (e != NULL && e->deviceType == NWK_DEVICE_TYPE_ED) {
@@ -268,7 +265,7 @@ void nwk_linkAgeOrSend(void)
 		}
 		/* A limit of 0 would make every neighbour stale at once: no ageing. */
 		if (g_zbNIB.routerAgeLimit != 0 && e->age >= g_zbNIB.routerAgeLimit) {
-			shortAddr = tl_zbshortAddrByIdx(e->addrmapIdx);
+			shortAddr = nwk_nbShort(e);
 			e->outgoingCost = 0;
 			e->lqi = 0;
 			e->transFailure = 0;

@@ -1,10 +1,11 @@
-/* SOURCES:
+/* SOURCES: src/nwk/nwk_util.c
  * ROLE: ed */
 /* The receiver follows the capability whatever the way in (R22 3.2.2.13). */
 #include "../../../src/nwk/nwk_join.c"
 #include "test.h"
 
 zb_info_t g_zbInfo;
+const addrExt_t g_zero_addr;
 nwk_ctx_t g_zbNwkCtx;
 ss_info_base_t ss_ib;
 u8 NWK_NEIGHBORTBL_ADD_LQITHRESHOLD;

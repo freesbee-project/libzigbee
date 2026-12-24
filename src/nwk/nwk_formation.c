@@ -42,19 +42,6 @@ typedef struct {
 
 static nwkFormation_t form;
 
-static u8 channelCount(u32 channels)
-{
-	u8 n = 0;
-	u8 ch;
-
-	for (ch = NWK_CHANNEL_MIN; ch <= NWK_CHANNEL_MAX; ch++) {
-		if (channels & ((u32)1 << ch)) {
-			n++;
-		}
-	}
-	return n;
-}
-
 /* Sends the confirm of a failed formation; the buffer is reused. */
 static void formationFail(zb_buf_t *buf, u8 status)
 {
@@ -63,18 +50,33 @@ static void formationFail(zb_buf_t *buf, u8 status)
 	TL_SCHEDULE_TASK(zdo_nlmeFormationCnf, buf);
 }
 
-/* Starts a MAC scan of the formation channels in buf. FALSE: not taken. */
 static bool formationScan(zb_buf_t *buf, u8 scanType)
 {
-	zb_mac_mlme_scan_req_t req;
+	return nwk_macScan(buf, form.channels, scanType, form.duration);
+}
+
+/* MLME-START of a beaconless PAN on channel; also used to change the PAN ID. */
+bool nwk_macStart(zb_buf_t *buf, u16 panId, u8 channel, bool keepPib)
+{
+	zb_mac_mlme_start_req_t req;
 
 	memset(&req, 0, sizeof(req));
-	req.scanChannels = form.channels;
-	req.scanType = scanType;
-	req.scanDuration = form.duration;
-	req.channelPage = 0;
+	req.panId = panId;
+	req.logicalChannel = channel;
+	req.beaconOrder = 15;
+	req.superframeOrder = 15;
+	if (keepPib) {
+		/* A running PAN only changes what the caller names. */
+		req.channelPage = g_zbMacPib.phyPageCur;
+		req.beaconOrder = g_zbMacPib.beaconOrder;
+		req.superframeOrder = (u8)g_zbMacPib.superframeOrder;
+		req.batteryLifeExt = g_zbMacPib.battLifeExt;
+	}
+#if ZB_COORDINATOR_ROLE
+	req.panCoordinator = g_zbNwkCtx.state != NLME_STATE_ROUTER_START;
+#endif
 	memcpy(buf->buf, &req, sizeof(req));
-	return tl_zbMacScanRequest(buf) == ZB_RET_OK;
+	return tl_zbMacStartRequest(buf) == ZB_RET_OK;
 }
 
 /* TRUE when a PAN with this identifier was heard on the channel. */
@@ -167,7 +169,7 @@ void tl_zbNwkNlmeNetworkFormationRequestHandler(void *arg)
 		memset(&g_zbNwkCtx.formationInfo, 0, sizeof(g_zbNwkCtx.formationInfo));
 		g_zbNwkCtx.state = NLME_STATE_FORMATION;
 
-		if (channelCount(channels) > 1) {
+		if ((channels & (channels - 1)) != 0) {
 			form.stage = FORM_STAGE_ED;
 		} else {
 			form.stage = FORM_STAGE_ACTIVE;
@@ -227,27 +229,9 @@ void nwk_formationScanCnf(zb_buf_t *buf)
 	}
 	form.panId = panId;
 	form.stage = FORM_STAGE_START;
-	{
-		zb_mac_mlme_start_req_t req;
-
-		memset(&req, 0, sizeof(req));
-		req.panId = form.panId;
-		req.logicalChannel = form.channel;
-		req.channelPage = 0;
-		req.beaconOrder = 15;
-		req.superframeOrder = 15;
-		/* The coordinator library is the PAN coordinator. */
-#if ZB_COORDINATOR_ROLE
-		req.panCoordinator = 1;
-#else
-		req.panCoordinator = 0;
-#endif
-		req.batteryLifeExt = 0;
-		memcpy(buf->buf, &req, sizeof(req));
-	}
 	/* The MAC refuses to start without a short address (mac.md 12). */
 	g_zbMacPib.shortAddress = form.addr;
-	if (tl_zbMacStartRequest(buf) != ZB_RET_OK) {
+	if (!nwk_macStart(buf, form.panId, form.channel, FALSE)) {
 		g_zbMacPib.shortAddress = MAC_SHORT_ADDR_BROADCAST;
 		formationFail(buf, NWK_STATUS_STARTUP_FAILURE);
 	}
@@ -258,7 +242,6 @@ void nwk_formationScanCnf(zb_buf_t *buf)
 void tl_zbNwkNlmeStartRouterRequestHandler(void *arg)
 {
 	zb_buf_t *buf = (zb_buf_t *)arg;
-	zb_mac_mlme_start_req_t req;
 	u8 status = NWK_STATUS_SUCCESS;
 
 	if (g_zbNwkCtx.state != NLME_STATE_IDLE || !ZBI_IS_UNICAST(NIB_NETWORK_ADDRESS())) {
@@ -272,16 +255,7 @@ void tl_zbNwkNlmeStartRouterRequestHandler(void *arg)
 		form.channel = g_zbMacPib.phyChannelCur;
 		g_zbNwkCtx.state = NLME_STATE_ROUTER_START;
 
-		memset(&req, 0, sizeof(req));
-		req.panId = form.panId;
-		req.logicalChannel = form.channel;
-		req.channelPage = 0;
-		req.beaconOrder = 15;
-		req.superframeOrder = 15;
-		req.panCoordinator = 0;
-		req.batteryLifeExt = 0;
-		memcpy(buf->buf, &req, sizeof(req));
-		if (tl_zbMacStartRequest(buf) == ZB_RET_OK) {
+		if (nwk_macStart(buf, form.panId, form.channel, FALSE)) {
 			return;
 		}
 		g_zbNwkCtx.state = NLME_STATE_IDLE;

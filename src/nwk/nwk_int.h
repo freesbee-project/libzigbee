@@ -86,6 +86,7 @@
 #include "mac_if.h"
 #include "ss_if.h"
 #include "zdo_if.h"
+#include "ev_timer.h"
 
 /* Longest NWK frame that fits a MAC frame with short addresses. */
 #define NWK_MAX_FRAME 116
@@ -154,7 +155,16 @@ void nwk_cmdHdrInit(nwk_hdr_t *h, u16 dst, u8 radius, const u8 *dstIeee);
 /* Allocate a frame for cmd with header h: secure follows nwk-frames.md 2
  * unless forced off. FALSE without a buffer. */
 bool nwk_cmdFrame(nwk_frame_t *f, const nwk_hdr_t *h, const nwkCmd_t *cmd, u8 handle);
+bool nwk_cmdNew(nwk_frame_t *f, u16 dst, u8 radius, const u8 *dstIeee, const nwkCmd_t *cmd,
+		u8 handle);
+bool nwk_keyUsable(void);
+bool nwk_statusFrame(nwk_frame_t *f, nwk_hdr_t *h, u8 code, u16 addr);
+void nwk_cmdClear(nwkCmd_t *cmd, u8 cmdId);
 bool nwk_securityInUse(void); /* level, secAllFrames and a key */
+/* MLME-SCAN / MLME-START requests in buf. FALSE: the MAC did not take it. */
+bool nwk_macScan(zb_buf_t *buf, u32 channels, u8 type, u8 duration);
+/* keepPib: beacon settings and page from the PIB, for a PAN that already runs. */
+bool nwk_macStart(zb_buf_t *buf, u16 panId, u8 channel, bool keepPib);
 u8 nwk_nextSeq(void);
 u8 nwk_maxRadius(void); /* 2 * maxDepth */
 
@@ -220,6 +230,10 @@ void nwk_brcClear(void);
 tl_zb_normal_neighbor_entry_t *nwk_parentGet(void); /* or NULL */
 /* The entry of an own child (any kind) with this short address. */
 tl_zb_normal_neighbor_entry_t *nwk_childGet(u16 shortAddr);
+u8 nwk_lqiCost(u8 lqi);
+u16 nwk_nbShort(const tl_zb_normal_neighbor_entry_t *e);
+void nwk_nbExt(const tl_zb_normal_neighbor_entry_t *e, u8 *ext);
+tl_zb_normal_neighbor_entry_t *nwk_edChildGet(u16 shortAddr);
 u8 nwk_linkCost(const tl_zb_normal_neighbor_entry_t *e); /* incoming cost */
 /* LQI running average of a neighbour (nwk-tables.md 2.2). */
 void nwk_neighborLqi(tl_zb_normal_neighbor_entry_t *e, u8 lqi);
@@ -271,7 +285,7 @@ bool nwk_routeDiscover(u16 dst, bool group);
 /* MAC result of a unicast to neighbour nextHop (nwk-frames.md 5.3). */
 void nwk_routeTxResult(u16 nwkSrc, u16 nwkDst, u16 nextHop, u8 status, bool sourceRouted);
 /* A neighbour went stale: drop routes to or through it. */
-void nwk_routeNeighborStale(u16 shortAddr);
+#define nwk_routeNeighborStale(a) nwk_routeForget(a)
 /* A source routed frame from src arrived (nwk-routing.md 5.4). */
 void nwk_routeRecordArrived(u16 src);
 bool nwk_routeUsesNeighbor(u16 shortAddr); /* protects from eviction */
@@ -301,4 +315,6 @@ void nwk_conflictClear(void);
 void nwk_localConflict(void);
 #endif
 
+void nwk_timerStop(ev_timer_event_t *t);
+void nwk_timerStart(ev_timer_event_t *t, ev_timer_callback_t cb, u32 ms);
 #endif /* NWK_INT_H */

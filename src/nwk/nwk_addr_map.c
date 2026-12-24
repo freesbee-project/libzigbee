@@ -83,6 +83,22 @@ static u16 amFindShort(u16 shortAddr)
 	return AM_NONE;
 }
 
+/* Index of the first used entry with this short address whose extended
+ * address is known (or unknown), or AM_NONE. */
+static u16 amFindShortExt(u16 shortAddr, bool known)
+{
+	u16 i, n = amSize();
+
+	for (i = 0; i < n; i++) {
+		const tl_zb_addr_map_entry_t *e = &g_nwkAddrMap.addrMap[i];
+
+		if (e->used && e->shortAddr == shortAddr && amExtKnown(e->extAddr) == known) {
+			return i;
+		}
+	}
+	return AM_NONE;
+}
+
 static void amSetRef(u16 *ref, u16 value)
 {
 	if (ref) {
@@ -168,7 +184,7 @@ void tl_zbNwkAddrMapInit(void)
 
 zb_nwk_status_t tl_zbNwkAddrMapAdd(u16 shortAddr, addrExt_t extAddr, u16 *ref)
 {
-	u16 i, n = amSize();
+	u16 i;
 	tl_zb_addr_map_entry_t *e;
 
 	if (amExtKnown(extAddr)) {
@@ -185,24 +201,19 @@ zb_nwk_status_t tl_zbNwkAddrMapAdd(u16 shortAddr, addrExt_t extAddr, u16 *ref)
 		/* New extended address for a short address whose extended address
 		 * is unknown: complete that entry. */
 		if (amShortIsReal(shortAddr)) {
-			for (i = 0; i < n; i++) {
-				e = &g_nwkAddrMap.addrMap[i];
-				if (e->used && e->shortAddr == shortAddr &&
-				    !amExtKnown(e->extAddr)) {
-					memcpy(e->extAddr, extAddr, EXT_ADDR_LEN);
-					amSetRef(ref, i);
-					return NWK_STATUS_SUCCESS;
-				}
+			i = amFindShortExt(shortAddr, FALSE);
+			if (i != AM_NONE) {
+				memcpy(g_nwkAddrMap.addrMap[i].extAddr, extAddr, EXT_ADDR_LEN);
+				amSetRef(ref, i);
+				return NWK_STATUS_SUCCESS;
 			}
 		}
 	} else {
 		/* Unknown extended address: one entry per short address. */
-		for (i = 0; i < n; i++) {
-			e = &g_nwkAddrMap.addrMap[i];
-			if (e->used && e->shortAddr == shortAddr && !amExtKnown(e->extAddr)) {
-				amSetRef(ref, i);
-				return NWK_STATUS_SUCCESS;
-			}
+		i = amFindShortExt(shortAddr, FALSE);
+		if (i != AM_NONE) {
+			amSetRef(ref, i);
+			return NWK_STATUS_SUCCESS;
 		}
 	}
 
@@ -264,21 +275,18 @@ u8 tl_zbShortAddrByExtAddr(u16 *shortAddr, addrExt_t extAddr, u16 *idx)
 
 u8 tl_zbExtAddrByShortAddr(u16 shortAddr, addrExt_t extAddr, u16 *idx)
 {
-	u16 i, n = amSize();
+	u16 i;
 
 	if (!amShortSearchable(shortAddr)) {
 		return AM_FAIL;
 	}
-	for (i = 0; i < n; i++) {
-		const tl_zb_addr_map_entry_t *e = &g_nwkAddrMap.addrMap[i];
-
-		if (e->used && e->shortAddr == shortAddr && amExtKnown(e->extAddr)) {
-			memcpy(extAddr, e->extAddr, EXT_ADDR_LEN);
-			amSetRef(idx, i);
-			return AM_OK;
-		}
+	i = amFindShortExt(shortAddr, TRUE);
+	if (i == AM_NONE) {
+		return AM_FAIL;
 	}
-	return AM_FAIL;
+	memcpy(extAddr, g_nwkAddrMap.addrMap[i].extAddr, EXT_ADDR_LEN);
+	amSetRef(idx, i);
+	return AM_OK;
 }
 
 u8 zb_address_ieee_by_short(u16 short_addr, addrExt_t ieee_address)
@@ -305,19 +313,13 @@ u16 tl_zbshortAddrByIdx(u16 idx)
 
 addrExt_t *tl_zbExtAddrPtrByShortAddr(u16 shortAddr)
 {
-	u16 i, n = amSize();
+	u16 i;
 
 	if (!amShortSearchable(shortAddr)) {
 		return NULL;
 	}
-	for (i = 0; i < n; i++) {
-		tl_zb_addr_map_entry_t *e = &g_nwkAddrMap.addrMap[i];
-
-		if (e->used && e->shortAddr == shortAddr && amExtKnown(e->extAddr)) {
-			return &e->extAddr;
-		}
-	}
-	return NULL;
+	i = amFindShortExt(shortAddr, TRUE);
+	return (i == AM_NONE) ? NULL : &g_nwkAddrMap.addrMap[i].extAddr;
 }
 
 tl_zb_addr_map_entry_t *tl_zbNwkAddrMapEntryGet(u16 orderIndex)

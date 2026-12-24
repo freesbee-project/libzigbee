@@ -41,25 +41,7 @@ u8 nwk_maxRadius(void)
 
 bool nwk_securityInUse(void)
 {
-	const u8 *key;
-	u8 i;
-
-	if (ss_ib.securityLevel == 0 || NWK_NIB().secAllFrames == 0) {
-		return FALSE;
-	}
-	/* The active index has two bits, the table has SECUR_N_SECUR_MATERIAL
-	 * entries. */
-	if (ss_ib.activeSecureMaterialIndex >= SECUR_N_SECUR_MATERIAL) {
-		return FALSE;
-	}
-	key = ss_ib.nwkSecurMaterialSet[ss_ib.activeSecureMaterialIndex].key;
-	/* An all-zero slot is empty (ss.md 4.1). */
-	for (i = 0; i < sizeof(ss_ib.nwkSecurMaterialSet[0].key); i++) {
-		if (key[i] != 0) {
-			return TRUE;
-		}
-	}
-	return FALSE;
+	return NWK_NIB().secAllFrames != 0 && nwk_keyUsable();
 }
 
 void nwk_cmdHdrInit(nwk_hdr_t *h, u16 dst, u8 radius, const u8 *dstIeee)
@@ -105,30 +87,27 @@ bool nwk_cmdFrame(nwk_frame_t *f, const nwk_hdr_t *h, const nwkCmd_t *cmd, u8 ha
 	return TRUE;
 }
 
-/* The entries of a received link status command. The list of nwkCmd_t points
- * to structures, whose size on a given build need not be the three octets of an
- * entry on the air, so they are decoded here; valid until the next command is
- * parsed. The count is a 5 bit field. */
-static linkStatus_entry_t *linkDecode(const u8 *p, u8 n)
-{
-	static linkStatus_entry_t list[0x1f];
-	u8 i;
-
-	for (i = 0; i < n; i++, p += NWK_CMD_LINK_ENTRY_LEN) {
-		list[i].neighborNwkAddr = zbi_get16(p);
-		list[i].linkStatus.incomingCost = p[2] & 0x07;
-		list[i].linkStatus.reservedL = (p[2] >> 3) & 0x01;
-		list[i].linkStatus.outingCost = (p[2] >> 4) & 0x07;
-		list[i].linkStatus.reservedH = (p[2] >> 7) & 0x01;
-	}
-	return list;
-}
+/* Shortest valid command of each identifier; 0: not supported. */
+static const u8 cmdMinLen[] = {
+	[NWK_CMD_ROUTE_REQUEST] = NWK_CMD_ROUTE_REQ_MIN,
+	[NWK_CMD_ROUTE_REPLY] = NWK_CMD_ROUTE_REPLY_MIN,
+	[NWK_CMD_NETWORK_STATUS] = NWK_CMD_STATUS_LEN,
+	[NWK_CMD_LEAVE] = NWK_CMD_LEAVE_LEN,
+	[NWK_CMD_ROUTE_RECORD] = NWK_CMD_RREC_MIN,
+	[NWK_CMD_REJOIN_REQUEST] = NWK_CMD_REJOIN_REQ_LEN,
+	[NWK_CMD_REJOIN_RESPONSE] = NWK_CMD_REJOIN_RSP_LEN,
+	[NWK_CMD_LINK_STATUS] = NWK_CMD_LINK_MIN,
+	[NWK_CMD_NETWORK_REPORT] = NWK_CMD_REPORT_MIN,
+	[NWK_CMD_NETWORK_UPDATE] = NWK_CMD_UPDATE_LEN,
+	[NWK_CMD_ENDDEVTIMEOUT_REQUEST] = NWK_CMD_TIMEOUT_LEN,
+	[NWK_CMD_ENDDEVTIMEOUT_RESPONSE] = NWK_CMD_TIMEOUT_LEN,
+};
 
 bool nwk_cmdParse(const u8 *p, u8 len, nwkCmd_t *out)
 {
 	u8 n;
 
-	if (len < 1) {
+	if (len < 1 || p[0] >= sizeof(cmdMinLen) || len < cmdMinLen[p[0]]) {
 		return FALSE;
 	}
 	memset(out, 0, sizeof(*out));
@@ -138,9 +117,6 @@ bool nwk_cmdParse(const u8 *p, u8 len, nwkCmd_t *out)
 	case NWK_CMD_ROUTE_REQUEST: {
 		nwkCmd_routeReq_t *r = &out->rreq;
 
-		if (len < NWK_CMD_ROUTE_REQ_MIN) {
-			return FALSE;
-		}
 		r->options.reservedL = p[1] & 0x07;
 		r->options.manyToOne = (p[1] >> 3) & 0x03;
 		r->options.dstIeeeAddr = (p[1] >> 5) & 0x01;
@@ -163,16 +139,11 @@ bool nwk_cmdParse(const u8 *p, u8 len, nwkCmd_t *out)
 		const u8 *q;
 		u8 left;
 
-		if (len < NWK_CMD_ROUTE_REPLY_MIN) {
-			return FALSE;
-		}
 		q = p + NWK_CMD_ROUTE_REPLY_MIN;
 		left = len - NWK_CMD_ROUTE_REPLY_MIN;
-		r->options.reservedL = p[1] & 0x0f;
 		r->options.originatorIeeeAddr = (p[1] >> 4) & 0x01;
 		r->options.responderIeeeAddr = (p[1] >> 5) & 0x01;
 		r->options.multicast = (p[1] >> 6) & 0x01;
-		r->options.reservedH = (p[1] >> 7) & 0x01;
 		r->routeReqId = p[2];
 		r->originatorAddr = zbi_get16(p + 3);
 		r->responderAddr = zbi_get16(p + 5);
@@ -196,27 +167,17 @@ bool nwk_cmdParse(const u8 *p, u8 len, nwkCmd_t *out)
 
 	case NWK_CMD_NETWORK_STATUS:
 		/* The address is always sent (nwk-frames.md 3.3). */
-		if (len < NWK_CMD_STATUS_LEN) {
-			return FALSE;
-		}
 		out->nwkStatus.statusCode = p[1];
 		out->nwkStatus.dstAddr = zbi_get16(p + 2);
 		return TRUE;
 
 	case NWK_CMD_LEAVE:
-		if (len < NWK_CMD_LEAVE_LEN) {
-			return FALSE;
-		}
-		out->leave.options.reserved = (p[1] >> 0) & 0x1f;
 		out->leave.options.rejoin = (p[1] >> 5) & 0x01;
 		out->leave.options.request = (p[1] >> 6) & 0x01;
 		out->leave.options.removeChildren = (p[1] >> 7) & 0x01;
 		return TRUE;
 
 	case NWK_CMD_ROUTE_RECORD:
-		if (len < NWK_CMD_RREC_MIN) {
-			return FALSE;
-		}
 		n = p[1];
 		if ((unsigned int)len - NWK_CMD_RREC_MIN < 2u * n) {
 			return FALSE;
@@ -226,25 +187,16 @@ bool nwk_cmdParse(const u8 *p, u8 len, nwkCmd_t *out)
 		return TRUE;
 
 	case NWK_CMD_REJOIN_REQUEST:
-		if (len < NWK_CMD_REJOIN_REQ_LEN) {
-			return FALSE;
-		}
 		/* One octet, whatever the size of the structure. */
 		memcpy(&out->rejoinReq.capabilityInfo, p + 1, 1);
 		return TRUE;
 
 	case NWK_CMD_REJOIN_RESPONSE:
-		if (len < NWK_CMD_REJOIN_RSP_LEN) {
-			return FALSE;
-		}
 		out->rejoinRsp.nwkAddr = zbi_get16(p + 1);
 		out->rejoinRsp.rejoinStatus = p[3];
 		return TRUE;
 
 	case NWK_CMD_LINK_STATUS:
-		if (len < NWK_CMD_LINK_MIN) {
-			return FALSE;
-		}
 		n = p[1] & 0x1f;
 		if (len - NWK_CMD_LINK_MIN < (u16)NWK_CMD_LINK_ENTRY_LEN * n) {
 			return FALSE;
@@ -252,14 +204,9 @@ bool nwk_cmdParse(const u8 *p, u8 len, nwkCmd_t *out)
 		out->linkSt.options.entryCnt = n;
 		out->linkSt.options.firstFrame = (p[1] >> 5) & 0x01;
 		out->linkSt.options.lastFrame = (p[1] >> 6) & 0x01;
-		out->linkSt.options.reserved = (p[1] >> 7) & 0x01;
-		out->linkSt.linkStatusList = linkDecode(p + NWK_CMD_LINK_MIN, n);
 		return TRUE;
 
 	case NWK_CMD_NETWORK_REPORT:
-		if (len < NWK_CMD_REPORT_MIN) {
-			return FALSE;
-		}
 		n = p[1] & 0x1f;
 		if ((unsigned int)len - NWK_CMD_REPORT_MIN < 2u * n) {
 			return FALSE;
@@ -271,9 +218,6 @@ bool nwk_cmdParse(const u8 *p, u8 len, nwkCmd_t *out)
 		return TRUE;
 
 	case NWK_CMD_NETWORK_UPDATE:
-		if (len < NWK_CMD_UPDATE_LEN) {
-			return FALSE;
-		}
 		memcpy(out->nwkUpdate.epid, p + 2, sizeof(extPANId_t));
 		out->nwkUpdate.updateId = p[10];
 		out->nwkUpdate.newPanId = zbi_get16(p + 11);
@@ -282,17 +226,11 @@ bool nwk_cmdParse(const u8 *p, u8 len, nwkCmd_t *out)
 		return TRUE;
 
 	case NWK_CMD_ENDDEVTIMEOUT_REQUEST:
-		if (len < NWK_CMD_TIMEOUT_LEN) {
-			return FALSE;
-		}
 		out->endDevTimeoutReq.reqTimeoutEnum = p[1];
 		out->endDevTimeoutReq.endDevCfg = p[2];
 		return TRUE;
 
 	case NWK_CMD_ENDDEVTIMEOUT_RESPONSE:
-		if (len < NWK_CMD_TIMEOUT_LEN) {
-			return FALSE;
-		}
 		out->endDevTimeoutRsp.status = p[1];
 		out->endDevTimeoutRsp.parentInfo = p[2];
 		return TRUE;
@@ -333,11 +271,9 @@ u8 nwk_cmdBuild(u8 *p, const nwkCmd_t *cmd)
 		const nwkCmd_routeReply_t *r = &cmd->rrep;
 		u8 *q = p + NWK_CMD_ROUTE_REPLY_MIN;
 
-		p[1] = (u8)((r->options.reservedL & 0x0f) |
-			    ((r->options.originatorIeeeAddr & 0x01) << 4) |
+		p[1] = (u8)(((r->options.originatorIeeeAddr & 0x01) << 4) |
 			    ((r->options.responderIeeeAddr & 0x01) << 5) |
-			    ((r->options.multicast & 0x01) << 6) |
-			    ((r->options.reservedH & 0x01) << 7));
+			    ((r->options.multicast & 0x01) << 6));
 		p[2] = r->routeReqId;
 		zbi_put16(p + 3, r->originatorAddr);
 		zbi_put16(p + 5, r->responderAddr);
@@ -361,8 +297,7 @@ u8 nwk_cmdBuild(u8 *p, const nwkCmd_t *cmd)
 		return NWK_CMD_STATUS_LEN;
 
 	case NWK_CMD_LEAVE:
-		p[1] = (u8)((cmd->leave.options.reserved & 0x1f) |
-			    ((cmd->leave.options.rejoin & 0x01) << 5) |
+		p[1] = (u8)(((cmd->leave.options.rejoin & 0x01) << 5) |
 			    ((cmd->leave.options.request & 0x01) << 6) |
 			    ((cmd->leave.options.removeChildren & 0x01) << 7));
 		p[0] = cmd->cmdId;
@@ -395,17 +330,14 @@ u8 nwk_cmdBuild(u8 *p, const nwkCmd_t *cmd)
 		n = cmd->linkSt.options.entryCnt & 0x1f;
 		p[0] = cmd->cmdId;
 		p[1] = (u8)(n | ((cmd->linkSt.options.firstFrame & 0x01) << 5) |
-			    ((cmd->linkSt.options.lastFrame & 0x01) << 6) |
-			    ((cmd->linkSt.options.reserved & 0x01) << 7));
+			    ((cmd->linkSt.options.lastFrame & 0x01) << 6));
 		for (i = 0; i < n; i++) {
 			const linkStatus_entry_t *e = &cmd->linkSt.linkStatusList[i];
 			u8 *q = p + NWK_CMD_LINK_MIN + NWK_CMD_LINK_ENTRY_LEN * i;
 
 			zbi_put16(q, e->neighborNwkAddr);
 			q[2] = (u8)((e->linkStatus.incomingCost & 0x07) |
-				    ((e->linkStatus.reservedL & 0x01) << 3) |
-				    ((e->linkStatus.outingCost & 0x07) << 4) |
-				    ((e->linkStatus.reservedH & 0x01) << 7));
+				    ((e->linkStatus.outingCost & 0x07) << 4));
 		}
 		return (u8)(NWK_CMD_LINK_MIN + NWK_CMD_LINK_ENTRY_LEN * n);
 

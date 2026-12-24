@@ -174,9 +174,7 @@ static void kaStart(u8 reqEnum)
 	if (ms == 0) {
 		ms = 1;
 	}
-	if (ev_timer_exist(&kaTimer)) {
-		ev_unon_timer(&kaTimer);
-	}
+	nwk_timerStop(&kaTimer);
 	kaTimer.cb = kaCb;
 	kaEnum = reqEnum;
 	kaOn = TRUE;
@@ -188,7 +186,6 @@ static void kaStart(u8 reqEnum)
 static void edTimeoutReqSend(u8 reqEnum, u8 cfg, bool keepalive)
 {
 	nwkCmd_t cmd;
-	nwk_hdr_t h;
 	nwk_frame_t f;
 	tl_zb_normal_neighbor_entry_t *p = nwk_parentGet();
 	u16 parent = parentShort();
@@ -197,13 +194,12 @@ static void edTimeoutReqSend(u8 reqEnum, u8 cfg, bool keepalive)
 	if (p == NULL || parent == ZBI_ADDR_NONE) {
 		return;
 	}
-	tl_zbExtAddrByIdx(p->addrmapIdx, ext);
-	memset(&cmd, 0, sizeof cmd);
-	cmd.cmdId = NWK_CMD_ENDDEVTIMEOUT_REQUEST;
+	nwk_nbExt(p, ext);
+	nwk_cmdClear(&cmd, NWK_CMD_ENDDEVTIMEOUT_REQUEST);
 	cmd.endDevTimeoutReq.reqTimeoutEnum = reqEnum;
 	cmd.endDevTimeoutReq.endDevCfg = cfg;
-	nwk_cmdHdrInit(&h, parent, 1, ext);
-	if (!nwk_cmdFrame(&f, &h, &cmd, NWK_INTERNAL_ENDDEVTIMEOUT_REQ_CMD_HANDLE)) {
+
+	if (!nwk_cmdNew(&f, parent, 1, ext, &cmd, NWK_INTERNAL_ENDDEVTIMEOUT_REQ_CMD_HANDLE)) {
 		return;
 	}
 	sentEnum = reqEnum;
@@ -220,13 +216,9 @@ void nwkEndDevTimeoutReqSend(reqTimeoutEnum_t reqTimeoutEnum, u8 endDevCfg)
 void keepaliveMsgSendStop(void)
 {
 	kaOn = FALSE;
-	if (ev_timer_exist(&kaTimer)) {
-		ev_unon_timer(&kaTimer);
-	}
+	nwk_timerStop(&kaTimer);
 	rspWait = FALSE;
-	if (ev_timer_exist(&rspTimer)) {
-		ev_unon_timer(&rspTimer);
-	}
+	nwk_timerStop(&rspTimer);
 }
 
 /* Result of a timeout request's MCPS confirm. */
@@ -234,19 +226,13 @@ static void edTimeoutReqResult(u8 status)
 {
 	if (status == MAC_STA_NO_ACK) {
 		rspWait = FALSE;
-		if (ev_timer_exist(&rspTimer)) {
-			ev_unon_timer(&rspTimer);
-		}
+		nwk_timerStop(&rspTimer);
 		nwk_parentLinkFailed();
 		return;
 	}
 	if (status == MAC_SUCCESS) {
 		rspWait = TRUE;
-		rspTimer.cb = rspCb;
-		if (ev_timer_exist(&rspTimer)) {
-			ev_unon_timer(&rspTimer);
-		}
-		ev_on_timer(&rspTimer, respWaitMs());
+		nwk_timerStart(&rspTimer, rspCb, respWaitMs());
 	}
 }
 
@@ -263,9 +249,7 @@ void nwk_edTimeoutRspCmd(nwk_rx_t *rx, const nwkCmd_t *cmd)
 		return;
 	}
 	rspWait = FALSE;
-	if (ev_timer_exist(&rspTimer)) {
-		ev_unon_timer(&rspTimer);
-	}
+	nwk_timerStop(&rspTimer);
 	if (status == TIMEOUT_RSP_STATUS_SUCCESS) {
 		g_zbNIB.parentInfo = info;
 		if ((!kaOn || kaEnum != sentEnum) &&
@@ -307,9 +291,7 @@ void nwk_autoPollStart(void)
 	if (!AUTO_QUICK_DATA_POLL_ENABLE || parentShort() == ZBI_ADDR_NONE) {
 		return;
 	}
-	if (ev_timer_exist(&autoTimer)) {
-		ev_unon_timer(&autoTimer);
-	}
+	nwk_timerStop(&autoTimer);
 	autoLeft = AUTO_QUICK_DATA_POLL_TIMES;
 	if (autoLeft == 0) {
 		return;
@@ -400,7 +382,6 @@ void nwk_edTimeoutReqCmd(nwk_rx_t *rx, const nwkCmd_t *cmd)
 {
 	tl_zb_normal_neighbor_entry_t *c = nwk_childGet(rx->hdr.srcAddr);
 	nwkCmd_t out;
-	nwk_hdr_t h;
 	nwk_frame_t f;
 	u8 ext[EXT_ADDR_LEN];
 	u8 reqEnum = cmd->endDevTimeoutReq.reqTimeoutEnum;
@@ -412,7 +393,7 @@ void nwk_edTimeoutReqCmd(nwk_rx_t *rx, const nwkCmd_t *cmd)
 		zb_buf_free(rx->buf);
 		return;
 	}
-	tl_zbExtAddrByIdx(c->addrmapIdx, ext);
+	nwk_nbExt(c, ext);
 	if (reqEnum > REQTIMEOUTENUM_16384_MINUTES || cmd->endDevTimeoutReq.endDevCfg != 0) {
 		status = TIMEOUT_RSP_STATUS_INCORRECT_VALUE;
 	} else {
@@ -425,14 +406,14 @@ void nwk_edTimeoutReqCmd(nwk_rx_t *rx, const nwkCmd_t *cmd)
 	}
 	zb_buf_free(rx->buf);
 
-	memset(&out, 0, sizeof out);
-	out.cmdId = NWK_CMD_ENDDEVTIMEOUT_RESPONSE;
+	nwk_cmdClear(&out, NWK_CMD_ENDDEVTIMEOUT_RESPONSE);
 	out.endDevTimeoutRsp.status = status;
 	out.endDevTimeoutRsp.parentInfo = (g_zbNIB.parentInfo & END_DEV_TIMEOUT_REQ_KEEPALIVE_BIT)
 						  ? g_zbNIB.parentInfo
 						  : MAC_DATA_POLL_KEEPALIVE_BIT;
-	nwk_cmdHdrInit(&h, rx->hdr.srcAddr, 1, ext);
-	if (nwk_cmdFrame(&f, &h, &out, NWK_INTERNAL_ENDDEVTIMEOUT_RSP_CMD_HANDLE)) {
+
+	if (nwk_cmdNew(&f, rx->hdr.srcAddr, 1, ext, &out,
+		       NWK_INTERNAL_ENDDEVTIMEOUT_RSP_CMD_HANDLE)) {
 		/* Indirect when the child sleeps (nwk_frameTransmit). */
 		nwk_frameTransmit(&f, rx->macSrc);
 	}

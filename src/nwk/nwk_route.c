@@ -32,7 +32,7 @@
 typedef struct {
 	ev_timer_event_t *timer;
 	nwk_hdr_t hdr; /* header of the request, as it is sent */
-	nwkCmd_t cmd;  /* the route request */
+	nwkCmd_routeReq_t rreq;
 	u16 originator;
 	u16 dst;    /* destination, group or 0xfffc for many-to-one */
 	u16 sender; /* MAC sender of the cheapest request (foreign) */
@@ -45,7 +45,6 @@ typedef struct {
 	bool own;
 	bool group;
 	bool replied;
-	bool waiting; /* a relayed request has not been sent yet */
 } _attribute_aligned_(4) rdisc_t;
 
 static rdisc_t rdisc[RDISC_NUM];
@@ -74,13 +73,6 @@ static bool ieeeOf(u16 addr, u8 *ext)
 	return tl_zbExtAddrByShortAddr(addr, ext, NULL) == 0 && !ZB_IS_64BIT_ADDR_ZERO(ext);
 }
 
-static bool edChild(u16 addr)
-{
-	const tl_zb_normal_neighbor_entry_t *c = nwk_childGet(addr);
-
-	return c != NULL && c->deviceType == NWK_DEVICE_TYPE_ED;
-}
-
 /* The cost of a link is the larger of both directions (symLink). */
 static bool costBelowThreshold(const tl_zb_normal_neighbor_entry_t *e)
 {
@@ -99,7 +91,7 @@ static u16 pickRouterNeighbour(u16 avoid1, u16 avoid2)
 	tl_zb_normal_neighbor_entry_t *n;
 
 	for (n = g_zb_neighborTbl.activeHead; n; n = n->activeNext) {
-		u16 a = tl_zbshortAddrByIdx(n->addrmapIdx);
+		u16 a = nwk_nbShort(n);
 
 		if (n->deviceType == NWK_DEVICE_TYPE_ED || n->relationship == NEIGHBOR_IS_CHILD) {
 			continue;
@@ -226,7 +218,7 @@ static nwk_routingTabEntry_t *routeSet(u16 dst, u16 nextHop, u8 cost, nwk_routeS
 }
 
 /* Removes the routes to addr and through it. */
-static void routesForget(u16 addr)
+void nwk_routeForget(u16 addr)
 {
 	u16 i;
 
@@ -339,29 +331,17 @@ static rdisc_t *rdiscAlloc(void)
 	return NULL;
 }
 
-/* Own discovery for dst with identifier reqId (reqId 0xff: any). */
-static rdisc_t *rdiscOwn(u16 dst, u8 reqId, bool anyId)
+/* The discovery of an own request for dst (key is the destination) or of a
+ * relayed one (key is the originator). reqId < 0: any. */
+static rdisc_t *rdiscFind(bool own, u16 key, int reqId)
 {
 	u8 i;
 
 	for (i = 0; i < RDISC_NUM; i++) {
 		rdisc_t *d = &rdisc[i];
 
-		if (d->used && d->own && d->dst == dst && (anyId || d->reqId == reqId)) {
-			return d;
-		}
-	}
-	return NULL;
-}
-
-static rdisc_t *rdiscForeign(u16 originator, u8 reqId)
-{
-	u8 i;
-
-	for (i = 0; i < RDISC_NUM; i++) {
-		rdisc_t *d = &rdisc[i];
-
-		if (d->used && !d->own && d->originator == originator && d->reqId == reqId) {
+		if (d->used && d->own == own && (own ? d->dst : d->originator) == key &&
+		    (reqId < 0 || d->reqId == reqId)) {
 			return d;
 		}
 	}
@@ -371,8 +351,11 @@ static rdisc_t *rdiscForeign(u16 originator, u8 reqId)
 static void rdiscSend(const rdisc_t *d)
 {
 	nwk_frame_t f;
+	nwkCmd_t cmd;
 
-	if (nwk_cmdFrame(&f, &d->hdr, &d->cmd, NWK_INTERNAL_ROUTE_REQ_CMD_HANDLE)) {
+	cmd.cmdId = NWK_CMD_ROUTE_REQUEST;
+	cmd.rreq = d->rreq;
+	if (nwk_cmdFrame(&f, &d->hdr, &cmd, NWK_INTERNAL_ROUTE_REQ_CMD_HANDLE)) {
 		nwk_frameTransmit(&f, MAC_SHORT_ADDR_BROADCAST);
 	}
 }
@@ -411,18 +394,13 @@ static void rdiscArm(rdisc_t *d, u32 firstMs)
  * status of its own (R22 3.6.3.6). */
 static void routeValidate(nwk_routingTabEntry_t *r)
 {
-	nwkCmd_t cmd;
 	nwk_hdr_t h;
 	nwk_frame_t f;
 
-	memset(&cmd, 0, sizeof(cmd));
-	cmd.cmdId = NWK_CMD_NETWORK_STATUS;
-	cmd.nwkStatus.statusCode = NWK_COMMAND_STATUS_VALIDATE_ROUTE;
-	cmd.nwkStatus.dstAddr = r->dstAddr;
 	nwk_cmdHdrInit(&h, r->dstAddr, 0, NULL);
 	h.frameControl.multicastFlg = 1;
 	r->status = NWK_ROUTE_STATE_ACTIVE;
-	if (nwk_cmdFrame(&f, &h, &cmd, NWK_INTERNAL_NETWORK_STATUS_CMD_HANDLE)) {
+	if (nwk_statusFrame(&f, &h, NWK_COMMAND_STATUS_VALIDATE_ROUTE, r->dstAddr)) {
 		nwk_frameTransmit(&f, r->nextHopAddr);
 	}
 }
@@ -481,7 +459,7 @@ static bool routeDiscoverWith(u16 dst, bool group, u8 radius)
 	nwk_routingTabEntry_t *r;
 	rdisc_t *d;
 
-	if (rdiscOwn(dst, 0, TRUE)) {
+	if (rdiscFind(TRUE, dst, -1)) {
 		return TRUE;
 	}
 	r = routeAlloc(dst);
@@ -502,7 +480,12 @@ static bool routeDiscoverWith(u16 dst, bool group, u8 radius)
 	d->originator = NIB_NETWORK_ADDRESS();
 	d->reqId = ++rreqSeq;
 	d->expiry = RDISC_LIFE_S;
-	rreqBuild(&d->cmd, &d->hdr, dst, group, 0, d->reqId, radius);
+	{
+		nwkCmd_t cmd;
+
+		rreqBuild(&cmd, &d->hdr, dst, group, 0, d->reqId, radius);
+		d->rreq = cmd.rreq;
+	}
 	rdiscSend(d);
 	d->toSend = NWKC_INITIAL_RREQ_RETRIES;
 	if (d->toSend) {
@@ -537,7 +520,7 @@ static bool reqDestIsMe(u16 dst, bool group)
 	if (group && aps_group_search_by_addr(dst) != NULL) {
 		return TRUE;
 	}
-	return dst == NIB_NETWORK_ADDRESS() || edChild(dst);
+	return dst == NIB_NETWORK_ADDRESS() || nwk_edChildGet(dst);
 }
 
 /* A route reply of this device to the recorded sender of a request. */
@@ -545,11 +528,9 @@ static void rrepSend(u16 next, u16 orig, u16 responder, u8 reqId, u8 pathCost, b
 		     u8 radius)
 {
 	nwkCmd_t cmd;
-	nwk_hdr_t h;
 	nwk_frame_t f;
 
-	memset(&cmd, 0, sizeof(cmd));
-	cmd.cmdId = NWK_CMD_ROUTE_REPLY;
+	nwk_cmdClear(&cmd, NWK_CMD_ROUTE_REPLY);
 	cmd.rrep.originatorAddr = orig;
 	cmd.rrep.responderAddr = responder;
 	cmd.rrep.routeReqId = reqId;
@@ -561,8 +542,8 @@ static void rrepSend(u16 next, u16 orig, u16 responder, u8 reqId, u8 pathCost, b
 	if (!multicast && ieeeOf(responder, cmd.rrep.responderIeeeAddr)) {
 		cmd.rrep.options.responderIeeeAddr = 1;
 	}
-	nwk_cmdHdrInit(&h, next, radius, NULL);
-	if (nwk_cmdFrame(&f, &h, &cmd, NWK_INTERNAL_ROUTE_REPLY_CMD_HANDLE)) {
+
+	if (nwk_cmdNew(&f, next, radius, NULL, &cmd, NWK_INTERNAL_ROUTE_REPLY_CMD_HANDLE)) {
 		nwk_frameTransmit(&f, next);
 	}
 }
@@ -592,10 +573,9 @@ static void rreqRelayStart(rdisc_t *d, const nwk_rx_t *rx, const nwkCmd_t *cmd, 
 	d->hdr.srcRouteSubframe.relayCnt = 0;
 	d->hdr.srcRouteSubframe.relayIdx = 0;
 	d->hdr.srcRouteSubframe.relayList = NULL;
-	d->cmd = *cmd;
-	d->cmd.rreq.pathCost = total;
+	d->rreq = cmd->rreq;
+	d->rreq.pathCost = total;
 	d->toSend = 1 + NWKC_RREQ_RETRIES;
-	d->waiting = TRUE;
 	rdiscArm(d, delay);
 }
 
@@ -627,7 +607,7 @@ void nwk_routeReqCmd(nwk_rx_t *rx, const nwkCmd_t *cmd)
 	}
 	total = costSum(cmd->rreq.pathCost, cost);
 
-	d = rdiscForeign(orig, cmd->rreq.routeReqId);
+	d = rdiscFind(FALSE, orig, cmd->rreq.routeReqId);
 	if (d != NULL) {
 		if (total >= d->forwardCost) {
 			goto drop;
@@ -708,7 +688,7 @@ void nwk_routeReplyCmd(nwk_rx_t *rx, const nwkCmd_t *cmd)
 	if (orig == NIB_NETWORK_ADDRESS()) {
 		nwk_routingTabEntry_t *r;
 
-		d = rdiscOwn(resp, cmd->rrep.routeReqId, FALSE);
+		d = rdiscFind(TRUE, resp, cmd->rrep.routeReqId);
 		if (d == NULL || (d->replied && total >= d->residCost)) {
 			goto drop;
 		}
@@ -728,7 +708,7 @@ void nwk_routeReplyCmd(nwk_rx_t *rx, const nwkCmd_t *cmd)
 		goto drop;
 	}
 
-	d = rdiscForeign(orig, cmd->rrep.routeReqId);
+	d = rdiscFind(FALSE, orig, cmd->rrep.routeReqId);
 	if (d == NULL || (d->replied && total >= d->residCost)) {
 		goto drop;
 	}
@@ -780,8 +760,7 @@ static void rrecSend(u16 nwkSrc, bool ownSrc, u16 conc, u16 next, u8 cnt, u8 *li
 		h.srcAddr = nwkSrc;
 		h.frameControl.srcIEEEAddr = 0;
 	}
-	memset(&cmd, 0, sizeof(cmd));
-	cmd.cmdId = NWK_CMD_ROUTE_RECORD;
+	nwk_cmdClear(&cmd, NWK_CMD_ROUTE_RECORD);
 	cmd.rrec.relayCnt = cnt;
 	cmd.rrec.relayList = list;
 	if (nwk_cmdFrame(&f, &h, &cmd, NWK_INTERNAL_ROUTE_RECORD_CMD_HANDLE)) {
@@ -834,35 +813,25 @@ static bool isCommand(const nwk_frame_t *f, u8 cmdId)
 /* Status command to a neighbour chosen by the caller, not by routing. */
 static void statusVia(u16 conc, u16 next, u8 code, u16 addr)
 {
-	nwkCmd_t cmd;
 	nwk_hdr_t h;
 	nwk_frame_t f;
 
-	memset(&cmd, 0, sizeof(cmd));
-	cmd.cmdId = NWK_CMD_NETWORK_STATUS;
-	cmd.nwkStatus.statusCode = code;
-	cmd.nwkStatus.dstAddr = addr;
 	nwk_cmdHdrInit(&h, conc, 0, NULL);
-	if (nwk_cmdFrame(&f, &h, &cmd, NWK_INTERNAL_NETWORK_STATUS_CMD_HANDLE)) {
+	if (nwk_statusFrame(&f, &h, code, addr)) {
 		nwk_frameTransmit(&f, next);
 	}
 }
 
 void nwk_statusSend(u16 dst, u8 status, u16 addr)
 {
-	nwkCmd_t cmd;
 	nwk_hdr_t h;
 	nwk_frame_t f;
 
 	if (!ZBI_IS_UNICAST(dst) || dst == NIB_NETWORK_ADDRESS()) {
 		return;
 	}
-	memset(&cmd, 0, sizeof(cmd));
-	cmd.cmdId = NWK_CMD_NETWORK_STATUS;
-	cmd.nwkStatus.statusCode = status;
-	cmd.nwkStatus.dstAddr = addr;
 	nwk_cmdHdrInit(&h, dst, 0, NULL);
-	if (nwk_cmdFrame(&f, &h, &cmd, NWK_INTERNAL_NETWORK_STATUS_CMD_HANDLE)) {
+	if (nwk_statusFrame(&f, &h, status, addr)) {
 		nwk_unicastSend(&f, FALSE, 0);
 	}
 }
@@ -1025,11 +994,6 @@ void nwk_routeTxResult(u16 nwkSrc, u16 nwkDst, u16 nextHop, u8 status, bool sour
 	}
 }
 
-void nwk_routeNeighborStale(u16 shortAddr)
-{
-	routesForget(shortAddr);
-}
-
 bool nwk_routeUsesNeighbor(u16 shortAddr)
 {
 	u16 i;
@@ -1052,11 +1016,6 @@ void nwk_routeRecordArrived(u16 src)
 	if (r != NULL && !r->noRouteCache) {
 		r->routeRecordRequired = 0;
 	}
-}
-
-void nwk_routeForget(u16 shortAddr)
-{
-	routesForget(shortAddr);
 }
 
 void nwk_routeRecordForget(u16 shortAddr)
@@ -1142,7 +1101,7 @@ u16 nwk_routeNextHop(nwk_frame_t *f, bool relayed, u16 macSrc)
 			if (r->routeRecordRequired) {
 				rrecSend(NIB_NETWORK_ADDRESS(), TRUE, dst, next, 0, NULL);
 			}
-		} else if (edChild(f->hdr.srcAddr)) {
+		} else if (nwk_edChildGet(f->hdr.srcAddr)) {
 			u8 own[2];
 
 			zbi_put16(own, NIB_NETWORK_ADDRESS());

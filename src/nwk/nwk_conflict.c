@@ -51,24 +51,12 @@ static void panNotify(void)
 static bool panStartMlme(void)
 {
 	zb_buf_t *buf = zb_buf_allocate();
-	zb_mac_mlme_start_req_t req;
 
 	if (buf == NULL) {
 		return FALSE;
 	}
-	memset(&req, 0, sizeof req);
-	req.panId = g_zbNwkCtx.new_panid;
-	req.logicalChannel = g_zbMacPib.phyChannelCur;
-	req.channelPage = g_zbMacPib.phyPageCur;
-	req.beaconOrder = g_zbMacPib.beaconOrder;
-	req.superframeOrder = (u8)g_zbMacPib.superframeOrder;
-	req.batteryLifeExt = g_zbMacPib.battLifeExt;
-#if ZB_COORDINATOR_ROLE
-	req.panCoordinator = 1;
-#endif
-	memcpy(buf->buf, &req, sizeof req);
 	g_zbNwkCtx.state = NLME_STATE_PANID_CONFLICT;
-	if (tl_zbMacStartRequest(buf) != ZB_RET_OK) {
+	if (!nwk_macStart(buf, g_zbNwkCtx.new_panid, g_zbMacPib.phyChannelCur, TRUE)) {
 		g_zbNwkCtx.state = NLME_STATE_IDLE;
 		zb_buf_free(buf);
 		return FALSE;
@@ -108,11 +96,7 @@ static void panChangeSchedule(u16 newPan)
 	}
 	g_zbNwkCtx.new_panid = newPan;
 	g_zbNwkCtx.panidUpdateRecv = 1;
-	if (ev_timer_exist(&panChgTimer)) {
-		ev_unon_timer(&panChgTimer);
-	}
-	panChgTimer.cb = panChgCb;
-	ev_on_timer(&panChgTimer, ms);
+	nwk_timerStart(&panChgTimer, panChgCb, ms);
 }
 
 /* Network update from the network (nwk-join.md 11). Checked: extended PAN
@@ -179,12 +163,8 @@ static void panConflictReset(void)
 
 static void panClear(void)
 {
-	if (ev_timer_exist(&panWinTimer)) {
-		ev_unon_timer(&panWinTimer);
-	}
-	if (ev_timer_exist(&panChgTimer)) {
-		ev_unon_timer(&panChgTimer);
-	}
+	nwk_timerStop(&panWinTimer);
+	nwk_timerStop(&panChgTimer);
 	panConflictReset();
 	g_zbNwkCtx.panidUpdateRecv = 0;
 }
@@ -209,21 +189,19 @@ static void conflictOwn(void)
  * because the old address still selects a sleepy child for it. */
 static void conflictChild(tl_zb_normal_neighbor_entry_t *c)
 {
-	u16 oldAddr = tl_zbshortAddrByIdx(c->addrmapIdx);
+	u16 oldAddr = nwk_nbShort(c);
 	u16 newAddr = tl_zbNwkStochasticAddrCal();
 	u8 ext[EXT_ADDR_LEN];
 	nwkCmd_t cmd;
-	nwk_hdr_t h;
 	nwk_frame_t f;
 	u16 ref;
 
-	tl_zbExtAddrByIdx(c->addrmapIdx, ext);
-	memset(&cmd, 0, sizeof cmd);
-	cmd.cmdId = NWK_CMD_REJOIN_RESPONSE;
+	nwk_nbExt(c, ext);
+	nwk_cmdClear(&cmd, NWK_CMD_REJOIN_RESPONSE);
 	cmd.rejoinRsp.nwkAddr = newAddr;
 	cmd.rejoinRsp.rejoinStatus = 0;
-	nwk_cmdHdrInit(&h, oldAddr, 1, ext);
-	if (!nwk_cmdFrame(&f, &h, &cmd, NWK_INTERNAL_REJOIN_RESP_CMD_HANDLE)) {
+
+	if (!nwk_cmdNew(&f, oldAddr, 1, ext, &cmd, NWK_INTERNAL_REJOIN_RESP_CMD_HANDLE)) {
 		return;
 	}
 	nwk_frameTransmit(&f, oldAddr);
@@ -258,19 +236,14 @@ static void conflictApply(u16 addr)
  * number 0, as GP requires). Without a buffer nothing happens. */
 void tl_zbNwkAddrConflictStatusSend(u16 dstAddr, u16 statusAddr, u8 forceSeqNum)
 {
-	nwkCmd_t cmd;
 	nwk_hdr_t h;
 	nwk_frame_t f;
 
-	memset(&cmd, 0, sizeof cmd);
-	cmd.cmdId = NWK_CMD_NETWORK_STATUS;
-	cmd.nwkStatus.statusCode = NWK_COMMAND_STATUS_ADDRESS_CONFLICT;
-	cmd.nwkStatus.dstAddr = statusAddr;
 	nwk_cmdHdrInit(&h, dstAddr, 0, NULL);
 	if (forceSeqNum) {
 		h.seqNum = 0;
 	}
-	if (!nwk_cmdFrame(&f, &h, &cmd, NWK_INTERNAL_NETWORK_STATUS_CMD_HANDLE)) {
+	if (!nwk_statusFrame(&f, &h, NWK_COMMAND_STATUS_ADDRESS_CONFLICT, statusAddr)) {
 		return;
 	}
 	if (ZB_NWK_IS_ADDRESS_BROADCAST(dstAddr)) {
@@ -308,11 +281,7 @@ static void reportLater(u16 addr)
 	}
 	rptAddr = addr;
 	rptPending = TRUE;
-	if (ev_timer_exist(&rptTimer)) {
-		ev_unon_timer(&rptTimer);
-	}
-	rptTimer.cb = rptCb;
-	ev_on_timer(&rptTimer, 1u + (u32)(zb_random() % CONFLICT_REPORT_JITTER_MS));
+	nwk_timerStart(&rptTimer, rptCb, 1u + (u32)(zb_random() % CONFLICT_REPORT_JITTER_MS));
 }
 
 /* A received report for addr: our own pending report for it is cancelled. */
@@ -320,9 +289,7 @@ static void reportCancel(u16 addr)
 {
 	if (rptPending && rptAddr == addr) {
 		rptPending = FALSE;
-		if (ev_timer_exist(&rptTimer)) {
-			ev_unon_timer(&rptTimer);
-		}
+		nwk_timerStop(&rptTimer);
 	}
 }
 
@@ -342,7 +309,7 @@ bool tl_zbNwkAddrConflictDetect(void *arg, u16 nwkAddr, addrExt_t ieeeAddr)
 	} else {
 		e = nwk_neTblGetByShortAddr(nwkAddr);
 		if (e != NULL) {
-			tl_zbExtAddrByIdx(e->addrmapIdx, ext);
+			nwk_nbExt(e, ext);
 			conflict = !ZB_IS_64BIT_ADDR_ZERO(ext) && !ZB_64BIT_ADDR_CMP(ext, ieeeAddr);
 		}
 	}
@@ -418,7 +385,6 @@ static u16 panIdPick(const u16 *avoid, u8 n)
 static void panManagerStart(const u16 *avoid, u8 n)
 {
 	nwkCmd_t cmd;
-	nwk_hdr_t h;
 	nwk_frame_t f;
 	nwkCmd_nwkUpdate_t upd;
 	u16 newPan = panIdPick(avoid, n);
@@ -438,11 +404,11 @@ static void panManagerStart(const u16 *avoid, u8 n)
 		panConflictReset();
 		return;
 	}
-	memset(&cmd, 0, sizeof cmd);
-	cmd.cmdId = NWK_CMD_NETWORK_UPDATE;
+	nwk_cmdClear(&cmd, NWK_CMD_NETWORK_UPDATE);
 	cmd.nwkUpdate = upd;
-	nwk_cmdHdrInit(&h, NWK_BROADCAST_ALL_DEVICES, 0, NULL);
-	if (!nwk_cmdFrame(&f, &h, &cmd, NWK_INTERNAL_NETWORK_UPDATE_CMD_PAN_ID_UPDATE_HANDLE)) {
+
+	if (!nwk_cmdNew(&f, NWK_BROADCAST_ALL_DEVICES, 0, NULL, &cmd,
+			NWK_INTERNAL_NETWORK_UPDATE_CMD_PAN_ID_UPDATE_HANDLE)) {
 		panConflictReset();
 		return;
 	}
@@ -463,8 +429,7 @@ static void panReportSend(const u16 *ids, u8 n)
 	for (i = 0; i < n; i++) {
 		zbi_put16(list + 2 * i, ids[i]);
 	}
-	memset(&cmd, 0, sizeof cmd);
-	cmd.cmdId = NWK_CMD_NETWORK_REPORT;
+	nwk_cmdClear(&cmd, NWK_CMD_NETWORK_REPORT);
 	memcpy(cmd.nwkReport.epid, g_zbNIB.extPANId, sizeof cmd.nwkReport.epid);
 	cmd.nwkReport.panIds = list;
 	cmd.nwkReport.options.reportInfoCnt = n;
@@ -544,11 +509,7 @@ void nwk_panIdBeacon(u16 panId, const u8 *extPanId)
 	g_zbNwkCtx.known_panids_cnt = 0;
 	panIdKnown(panId);
 	mac_beaconRequestSend();
-	if (ev_timer_exist(&panWinTimer)) {
-		ev_unon_timer(&panWinTimer);
-	}
-	panWinTimer.cb = panWinCb;
-	ev_on_timer(&panWinTimer, PAN_WINDOW_MS);
+	nwk_timerStart(&panWinTimer, panWinCb, PAN_WINDOW_MS);
 }
 
 /* Network report from a device (nwk-join.md 11). Only the manager acts. */
@@ -582,9 +543,7 @@ void nwk_conflictClear(void)
 {
 	startSec = zbi_uptimeSeconds();
 	rptPending = FALSE;
-	if (ev_timer_exist(&rptTimer)) {
-		ev_unon_timer(&rptTimer);
-	}
+	nwk_timerStop(&rptTimer);
 	panClear();
 }
 

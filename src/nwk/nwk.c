@@ -92,107 +92,60 @@ void tl_nwkDataIndRegister(nwkDataIndCb_t cb)
 
 /* ---- task procedure ---------------------------------------------------- */
 
-static void nwkHighDispatch(zb_buf_t *buf)
-{
-	switch (buf->hdr.id) {
-	case NWK_NLDE_DATA_REQ:
-		tl_zbNwkNldeDataRequestHandler(buf);
-		break;
-	case NWK_NLME_NWK_DISCOVERY_REQ:
-		tl_zbNwkNlmeNwkDiscRequestHandler(buf);
-		break;
-	case NWK_NLME_JOIN_REQ:
-		tl_zbNwkNlmeJoinRequestHandler(buf);
-		break;
-	case NWK_NLME_ED_SCAN_REQ:
-		tl_zbNwkNlmeEDScanRequestHandler(buf);
-		break;
-	case NWK_NLME_LEAVE_REQ:
-		tl_zbNwkNlmeLeaveRequestHandler(buf);
-		break;
-	case NWK_NLME_RESET_REQ:
-		tl_zbNwkNlmeResetRequestHandler(buf);
-		break;
-#if ZB_ED_ROLE
-	case NWK_NLME_SYNC_REQ:
-		tl_zbNwkNlmeSyncRequestHandler(buf);
-		break;
-#endif
-#if ZB_ROUTER_ROLE
-	case NWK_NLME_NWK_FORMATION_REQ:
-		tl_zbNwkNlmeNetworkFormationRequestHandler(buf);
-		break;
-	case NWK_NLME_PERMIT_JOINING_REQ:
-		tl_zbNwkNlmePermitJoiningRequestHandler(buf);
-		break;
-	case NWK_NLME_START_ROUTER_REQ:
-		tl_zbNwkNlmeStartRouterRequestHandler(buf);
-		break;
-	case NWK_NLME_DIRECT_JOIN_REQ:
-		tl_zbNwkNlmeDirectJoinRequestHandler(buf);
-		break;
-	case NWK_NLME_ROUTE_DISCOVERY_REQ:
-		tl_zbNwkNlmeRouteDiscRequestHandler(buf);
-		break;
-#endif
-	default:
-		/* Not implemented in this role, or not a request: dropped. */
-		zb_buf_free(buf);
-		break;
-	}
-}
+typedef struct {
+	u8 id;
+	void (*handler)(void *arg);
+} nwkPrim_t;
 
-static void nwkMacDispatch(zb_buf_t *buf)
-{
-	switch (buf->hdr.id) {
-	case MAC_MCPS_DATA_IND:
-		tl_zbMacMcpsDataIndicationHandler(buf);
-		break;
-	case MAC_MCPS_DATA_CNF:
-		tl_zbMacMcpsDataConfirmHandler(buf);
-		break;
-	case MAC_MLME_BEACON_NOTIFY_IND:
-		tl_zbMacMlmeBeaconNotifyIndicationHandler(buf);
-		break;
-	case MAC_MLME_SCAN_CNF:
-		tl_zbMacMlmeScanConfirmHandler(buf);
-		break;
-	case MAC_MLME_ASSOCIATE_CNF:
-		tl_zbMacMlmeAssociateConfirmHandler(buf);
-		break;
-	case MAC_MLME_RESET_CNF:
-		tl_zbMacMlmeResetConfirmHandler(buf);
-		break;
-	case MAC_MLME_START_CNF:
-		tl_zbMacMlmeStartConfirmHandler(buf);
-		break;
-	case MAC_MLME_SYNC_LOSS_IND:
-		tl_zbMacMlmeSyncLossIndicationHandler(buf);
-		break;
+static const nwkPrim_t nwkHighPrims[] = {
+	{NWK_NLDE_DATA_REQ, tl_zbNwkNldeDataRequestHandler},
+	{NWK_NLME_NWK_DISCOVERY_REQ, tl_zbNwkNlmeNwkDiscRequestHandler},
+	{NWK_NLME_JOIN_REQ, tl_zbNwkNlmeJoinRequestHandler},
+	{NWK_NLME_ED_SCAN_REQ, tl_zbNwkNlmeEDScanRequestHandler},
+	{NWK_NLME_LEAVE_REQ, tl_zbNwkNlmeLeaveRequestHandler},
+	{NWK_NLME_RESET_REQ, tl_zbNwkNlmeResetRequestHandler},
+#if ZB_ED_ROLE
+	{NWK_NLME_SYNC_REQ, tl_zbNwkNlmeSyncRequestHandler},
+#endif
 #if ZB_ROUTER_ROLE
-	case MAC_MLME_ASSOCIATE_IND:
-		tl_zbMacMlmeAssociateIndicationHandler(buf);
-		break;
-	case MAC_MLME_COMM_STATUS_IND:
-		tl_zbMacMlmeCommStatusIndicationHandler(buf);
-		break;
-	case MAC_MLME_ORPHAN_IND:
-		tl_zbMacMlmeOrphanIndicationHandler(buf);
-		break;
-	case MAC_MLME_POLL_IND:
-		tl_zbMacMlmePollIndicationHandler(buf);
-		break;
+	{NWK_NLME_NWK_FORMATION_REQ, tl_zbNwkNlmeNetworkFormationRequestHandler},
+	{NWK_NLME_PERMIT_JOINING_REQ, tl_zbNwkNlmePermitJoiningRequestHandler},
+	{NWK_NLME_START_ROUTER_REQ, tl_zbNwkNlmeStartRouterRequestHandler},
+	{NWK_NLME_DIRECT_JOIN_REQ, tl_zbNwkNlmeDirectJoinRequestHandler},
+	{NWK_NLME_ROUTE_DISCOVERY_REQ, tl_zbNwkNlmeRouteDiscRequestHandler},
+#endif
+};
+
+static const nwkPrim_t nwkMacPrims[] = {
+	{MAC_MCPS_DATA_IND, tl_zbMacMcpsDataIndicationHandler},
+	{MAC_MCPS_DATA_CNF, tl_zbMacMcpsDataConfirmHandler},
+	{MAC_MLME_BEACON_NOTIFY_IND, tl_zbMacMlmeBeaconNotifyIndicationHandler},
+	{MAC_MLME_SCAN_CNF, tl_zbMacMlmeScanConfirmHandler},
+	{MAC_MLME_ASSOCIATE_CNF, tl_zbMacMlmeAssociateConfirmHandler},
+	{MAC_MLME_RESET_CNF, tl_zbMacMlmeResetConfirmHandler},
+	{MAC_MLME_START_CNF, tl_zbMacMlmeStartConfirmHandler},
+	{MAC_MLME_SYNC_LOSS_IND, tl_zbMacMlmeSyncLossIndicationHandler},
+#if ZB_ROUTER_ROLE
+	{MAC_MLME_ASSOCIATE_IND, tl_zbMacMlmeAssociateIndicationHandler},
+	{MAC_MLME_COMM_STATUS_IND, tl_zbMacMlmeCommStatusIndicationHandler},
+	{MAC_MLME_ORPHAN_IND, tl_zbMacMlmeOrphanIndicationHandler},
+	{MAC_MLME_POLL_IND, tl_zbMacMlmePollIndicationHandler},
 #endif
 #if ZB_ED_ROLE
-	case MAC_MLME_POLL_CNF:
-		tl_zbMacMlmePollConfirmHandler(buf);
-		break;
+	{MAC_MLME_POLL_CNF, tl_zbMacMlmePollConfirmHandler},
 #endif
-	default:
-		/* Also the indications the end device does not act on. */
-		zb_buf_free(buf);
-		break;
+};
+
+/* Runs the handler of the buffer's primitive; an unknown one is dropped. */
+static void nwkDispatch(zb_buf_t *buf, const nwkPrim_t *p, u8 n)
+{
+	for (; n != 0; n--, p++) {
+		if (p->id == buf->hdr.id) {
+			p->handler(buf);
+			return;
+		}
 	}
+	zb_buf_free(buf);
 }
 
 void tl_zbNwkTaskProc(void)
@@ -201,11 +154,11 @@ void tl_zbNwkTaskProc(void)
 
 	tl_zbTaskQPop(TL_Q_HIGH2NWK, &t);
 	if (t.data != NULL) {
-		nwkHighDispatch((zb_buf_t *)t.data);
+		nwkDispatch((zb_buf_t *)t.data, nwkHighPrims, ARRAY_SIZE(nwkHighPrims));
 	}
 	tl_zbTaskQPop(TL_Q_MAC2NWK, &t);
 	if (t.data != NULL) {
-		nwkMacDispatch((zb_buf_t *)t.data);
+		nwkDispatch((zb_buf_t *)t.data, nwkMacPrims, ARRAY_SIZE(nwkMacPrims));
 	}
 }
 
