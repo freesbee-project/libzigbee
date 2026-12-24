@@ -637,15 +637,20 @@ typedef struct {
 	u16 out[ZDP_EDB_CLUSTER_MAX];
 } _attribute_aligned_(4) edbReq_t;
 
-/* One Bind_req or Unbind_req to send: source device, cluster, destination. */
+/* One device of a matched pair. */
 typedef struct {
-	u16 srcNwk;
-	addrExt_t srcIeee;
-	u8 srcEp;
-	u16 cluster;
-	addrExt_t dstIeee;
-	u8 dstEp;
-} _attribute_aligned_(4) edbJob_t;
+	u16 nwk;
+	u8 ep;
+	addrExt_t ieee;
+} _attribute_aligned_(4) edbDev_t;
+
+/* The Bind_req or Unbind_req to send, one per common cluster: the two devices
+ * once, and for each job the cluster and which of them is the source. */
+typedef struct {
+	edbDev_t dev[2]; /* the first and the second request */
+	u16 cluster[ZDP_EDB_CLUSTER_MAX];
+	u16 rev; /* bit i: job i goes from dev[1] to dev[0] */
+} _attribute_aligned_(4) edbRun_t;
 
 enum {
 	EDB_IDLE,
@@ -654,8 +659,11 @@ enum {
 };
 
 static u8 edbState;
-static edbReq_t edbHeld;
-static edbJob_t edbJobs[ZDP_EDB_CLUSTER_MAX];
+/* The held request and the running jobs never exist together. */
+static union {
+	edbReq_t held;
+	edbRun_t run;
+} edb;
 static u8 edbJobN;
 static u8 edbCur;
 static bool edbBind;
@@ -687,7 +695,7 @@ static int edbTimeout(void *arg)
 {
 	(void)arg;
 	if (edbState == EDB_HELD) {
-		edbReply(edbHeld.nwk, edbHeld.tsn, ZDO_TIMEOUT);
+		edbReply(edb.held.nwk, edb.held.tsn, ZDO_TIMEOUT);
 	}
 	edbState = EDB_IDLE;
 	return -1;
@@ -724,22 +732,24 @@ static void edbRspCb(void *p)
 
 static void edbStepSend(void)
 {
-	edbJob_t *j = &edbJobs[edbCur];
+	u8 rev = (edb.run.rev >> edbCur) & 1;
+	const edbDev_t *src = &edb.run.dev[rev];
+	const edbDev_t *dst = &edb.run.dev[rev ^ 1];
 	u8 pdu[22];
 	zdo_zdp_req_t req;
 
 	pdu[0] = zdp_seqNext();
-	memcpy(pdu + 1, j->srcIeee, sizeof(addrExt_t));
-	pdu[9] = j->srcEp;
-	(void)zbi_put16(pdu + 10, j->cluster);
+	memcpy(pdu + 1, src->ieee, sizeof(addrExt_t));
+	pdu[9] = src->ep;
+	(void)zbi_put16(pdu + 10, edb.run.cluster[edbCur]);
 	pdu[12] = LONG_EXADDR_DSTENDPOINT;
-	memcpy(pdu + 13, j->dstIeee, sizeof(addrExt_t));
-	pdu[21] = j->dstEp;
+	memcpy(pdu + 13, dst->ieee, sizeof(addrExt_t));
+	pdu[21] = dst->ep;
 
 	memset(&req, 0, sizeof req);
 	req.zdu = pdu;
 	req.zduLen = sizeof pdu;
-	req.dst_nwk_addr = j->srcNwk;
+	req.dst_nwk_addr = src->nwk;
 	req.dst_addr_mode = SHORT_ADDR_MODE;
 	req.cluster_id = edbBind ? BIND_REQ_CLID : UNBIND_REQ_CLID;
 	req.zdpSeqNum = pdu[0];
@@ -748,38 +758,33 @@ static void edbStepSend(void)
 	edbArm();
 }
 
+static void edbDevSet(edbDev_t *d, const edbReq_t *r)
+{
+	d->nwk = r->nwk;
+	d->ep = r->srcEp;
+	memcpy(d->ieee, r->ieee, sizeof(addrExt_t));
+}
+
 /* Jobs of a matched pair (zdo.md 6.8): each cluster that one device
  * outputs and the other inputs; the output device is the source. Returns the
  * number of jobs, at most ZDP_EDB_CLUSTER_MAX. */
-static u8 edbBuildJobs(const edbReq_t *first, const edbReq_t *second)
+static u8 edbBuildJobs(edbRun_t *run, const edbReq_t *first, const edbReq_t *second)
 {
-	u8 n = 0, i, j;
+	u8 n = 0, i, j, dir;
 
-	for (i = 0; i < first->nOut && n < ZDP_EDB_CLUSTER_MAX; i++) {
-		for (j = 0; j < second->nIn && n < ZDP_EDB_CLUSTER_MAX; j++) {
-			if (first->out[i] == second->in[j]) {
-				edbJob_t *d = &edbJobs[n++];
+	edbDevSet(&run->dev[0], first);
+	edbDevSet(&run->dev[1], second);
+	run->rev = 0;
+	for (dir = 0; dir < 2; dir++) {
+		const edbReq_t *from = dir ? second : first;
+		const edbReq_t *to = dir ? first : second;
 
-				d->srcNwk = first->nwk;
-				memcpy(d->srcIeee, first->ieee, sizeof(addrExt_t));
-				d->srcEp = first->srcEp;
-				d->cluster = first->out[i];
-				memcpy(d->dstIeee, second->ieee, sizeof(addrExt_t));
-				d->dstEp = second->srcEp;
-			}
-		}
-	}
-	for (i = 0; i < second->nOut && n < ZDP_EDB_CLUSTER_MAX; i++) {
-		for (j = 0; j < first->nIn && n < ZDP_EDB_CLUSTER_MAX; j++) {
-			if (second->out[i] == first->in[j]) {
-				edbJob_t *d = &edbJobs[n++];
-
-				d->srcNwk = second->nwk;
-				memcpy(d->srcIeee, second->ieee, sizeof(addrExt_t));
-				d->srcEp = second->srcEp;
-				d->cluster = second->out[i];
-				memcpy(d->dstIeee, first->ieee, sizeof(addrExt_t));
-				d->dstEp = first->srcEp;
+		for (i = 0; i < from->nOut && n < ZDP_EDB_CLUSTER_MAX; i++) {
+			for (j = 0; j < to->nIn && n < ZDP_EDB_CLUSTER_MAX; j++) {
+				if (from->out[i] == to->in[j]) {
+					run->rev |= (u16)((u16)dir << n);
+					run->cluster[n++] = from->out[i];
+				}
 			}
 		}
 	}
@@ -842,32 +847,34 @@ void zdo_endDeviceBindIndicate(void *buf)
 		if (r.srcEp == 0 || r.srcEp == 0xff) {
 			edbReply(r.nwk, r.tsn, ZDO_INVALID_EP);
 			if (edbState == EDB_HELD) {
-				edbReply(edbHeld.nwk, edbHeld.tsn, ZDO_INVALID_EP);
+				edbReply(edb.held.nwk, edb.held.tsn, ZDO_INVALID_EP);
 			}
 			edbFinish();
 		} else if (edbState == EDB_IDLE) {
-			edbHeld = r;
+			edb.held = r;
 			edbState = EDB_HELD;
 			edbArm();
 		} else {
 			/* EDB_HELD: this is the partner. */
 			u8 jobs;
+			edbRun_t run;
 
 			edbDisarm();
-			if (edbHeld.profile != r.profile &&
-			    edbHeld.profile != WILDCARD_PROFILE_ID &&
+			if (edb.held.profile != r.profile &&
+			    edb.held.profile != WILDCARD_PROFILE_ID &&
 			    r.profile != WILDCARD_PROFILE_ID) {
 				jobs = 0;
 			} else {
-				jobs = edbBuildJobs(&edbHeld, &r);
+				jobs = edbBuildJobs(&run, &edb.held, &r);
 			}
 			if (jobs == 0) {
-				edbReply(edbHeld.nwk, edbHeld.tsn, ZDO_NO_MATCH);
+				edbReply(edb.held.nwk, edb.held.tsn, ZDO_NO_MATCH);
 				edbReply(r.nwk, r.tsn, ZDO_NO_MATCH);
 				edbFinish();
 			} else {
-				edbReply(edbHeld.nwk, edbHeld.tsn, ZDO_SUCCESS);
+				edbReply(edb.held.nwk, edb.held.tsn, ZDO_SUCCESS);
 				edbReply(r.nwk, r.tsn, ZDO_SUCCESS);
+				edb.run = run;
 				edbJobN = jobs;
 				edbState = EDB_RUNNING;
 				edbFirst = TRUE;
