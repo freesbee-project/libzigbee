@@ -25,7 +25,8 @@
  * that they do not depend on the main loop's pace. */
 static ev_timer_event_t windowEvt;
 static ev_timer_event_t beaconEvt;
-static bool beaconDue; /* a beacon waits for the command buffer */
+static bool beaconDue;    /* a beacon waits for the command buffer */
+static bool beaconReqDue; /* so does a stand-alone beacon request */
 
 /* ---- helpers ------------------------------------------------------------ */
 
@@ -417,7 +418,7 @@ void mac_beaconRequestSend(void)
 	h.dstMode = ZB_ADDR_16BIT_DEV_OR_BROADCAST;
 	h.dstPan = MAC_PAN_ID_BROADCAST;
 	h.dst.shortAddr = MAC_SHORT_ADDR_BROADCAST;
-	(void)mac_cmdSend(&h, &cmd, 1, MAC_TXK_BEACON_REQ, NULL);
+	beaconReqDue = mac_cmdSend(&h, &cmd, 1, MAC_TXK_BEACON_REQ, NULL) == MAC_STA_TX_ACTIVE;
 }
 
 #if ZB_ROUTER_ROLE
@@ -561,12 +562,16 @@ void mac_dataInit(void)
 	ev_unon_timer(&windowEvt);
 	ev_unon_timer(&beaconEvt);
 	beaconDue = false;
+	beaconReqDue = false;
 	g_zbMacCtx.indirectData = 0;
 	g_zbMacCtx.beaconTriesNum = 0;
 }
 
 void mac_dataPoll(void)
 {
+	if (beaconReqDue) {
+		mac_beaconRequestSend();
+	}
 #if ZB_ROUTER_ROLE
 	if (beaconDue) {
 		beaconSend();
