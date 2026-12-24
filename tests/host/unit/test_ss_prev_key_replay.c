@@ -17,7 +17,9 @@ const u8 tcLinkKeyCentralDefault[16];
 const u8 linkKeyDistributedCertification[16];
 const u8 linkKeyDistributedMaster[16];
 
-static tl_zb_normal_neighbor_entry_t sender;
+tl_zb_neighbor_entry_t g_zb_neighborTbl;
+/* The entry of the sender, in the table as in the stack. */
+#define sender g_zb_neighborTbl.neighborTbl[1]
 static u32 counter = 100;
 
 bool ss_frameCounterTake(u32 *c)
@@ -87,5 +89,21 @@ int main(void)
 	CHECK(receive(late));
 	CHECK(!receive(late));
 	CHECK(!receive(newer));
+
+	/* Another device in the same entry does not inherit what was kept for
+	 * this one: its lower counter is taken. */
+	{
+		u8 other[HDR + 64];
+		u32 kept = counter;
+
+		memset(g_zbNIB.ieeeAddr, 0x77, 8);
+		counter = 5;
+		make(other, 0);
+		sender.keySeqNum = 1;
+		sender.incomingFrameCnt = 0;
+		CHECK(receive(other));
+		CHECK(!receive(other));
+		counter = kept;
+	}
 	return t_failed != 0;
 }

@@ -100,46 +100,37 @@ static bool nwkSlotFor(u8 seq, u8 *slot)
 
 /* The frame counter expected from a neighbour under a network key that its
  * neighbour entry no longer counts for: a key has its own counter per sender
- * (R22 4.3.1.2), and frames under the previous key are still accepted. The key
- * is told apart by its first octets, so nothing has to be cleared when the keys
- * change. When the table is full the oldest place is taken again. */
-#if ZB_ED_ROLE
-#define PREV_CNT_NUM 2 /* the parent */
-#else
-#define PREV_CNT_NUM 32
-#endif
-#define PREV_KEY_TAG 4
+ * (R22 4.3.1.2), and frames under the previous key are still accepted. One
+ * place per neighbour table entry. It names the device and the key by some of
+ * their octets, so a place never passes to another device that takes the entry,
+ * and nothing has to be cleared when the keys change. */
+#define PREV_ADDR_TAG 4 /* the low octets of an address differ per device */
+#define PREV_KEY_TAG  2
 
 static struct {
-	u8 ext[EXT_ADDR_LEN];
+	u32 expected; /* 0: nothing kept */
+	u8 ext[PREV_ADDR_TAG];
 	u8 key[PREV_KEY_TAG];
-	u32 expected; /* 0: the place is free */
-} _attribute_aligned_(4) prevCnt[PREV_CNT_NUM];
-static u8 prevNext;
+} prevCnt[TL_ZB_NEIGHBOR_TABLE_NUM];
 
-static u8 prevFind(const u8 *ext, const u8 *key)
+static u32 prevGet(const tl_zb_normal_neighbor_entry_t *e, const u8 *ext, const u8 *key)
 {
-	u8 i;
+	u8 i = (u8)(e - g_zb_neighborTbl.neighborTbl);
 
-	for (i = 0; i < PREV_CNT_NUM; i++) {
-		if (prevCnt[i].expected != 0 && memcmp(prevCnt[i].ext, ext, EXT_ADDR_LEN) == 0 &&
-		    memcmp(prevCnt[i].key, key, PREV_KEY_TAG) == 0) {
-			break;
-		}
+	if (memcmp(prevCnt[i].ext, ext, PREV_ADDR_TAG) != 0 ||
+	    memcmp(prevCnt[i].key, key, PREV_KEY_TAG) != 0) {
+		return 0;
 	}
-	return i;
+	return prevCnt[i].expected;
 }
 
-static void prevSet(const u8 *ext, const u8 *key, u32 expected)
+static void prevSet(const tl_zb_normal_neighbor_entry_t *e, const u8 *ext, const u8 *key,
+		    u32 expected)
 {
-	u8 i = prevFind(ext, key);
+	u8 i = (u8)(e - g_zb_neighborTbl.neighborTbl);
 
-	if (i == PREV_CNT_NUM) {
-		i = prevNext;
-		prevNext = (u8)((prevNext + 1) % PREV_CNT_NUM);
-		memcpy(prevCnt[i].ext, ext, EXT_ADDR_LEN);
-		memcpy(prevCnt[i].key, key, PREV_KEY_TAG);
-	}
+	memcpy(prevCnt[i].ext, ext, PREV_ADDR_TAG);
+	memcpy(prevCnt[i].key, key, PREV_KEY_TAG);
 	prevCnt[i].expected = expected;
 }
 
@@ -261,9 +252,7 @@ bool ss_nwkUnsecure(zb_buf_t *buf, u8 *frame, u8 hdrLen, u8 *len, u16 macSrc)
 		if (e->keySeqNum == seq) {
 			expected = e->incomingFrameCnt;
 		} else if (!active) {
-			u8 i = prevFind(aux + 5, key);
-
-			expected = i < PREV_CNT_NUM ? prevCnt[i].expected : 0;
+			expected = prevGet(e, aux + 5, key);
 		}
 	}
 	if (counter < expected) {
@@ -287,7 +276,7 @@ bool ss_nwkUnsecure(zb_buf_t *buf, u8 *frame, u8 hdrLen, u8 *len, u16 macSrc)
 				if (e->keySeqNum == seq) {
 					e->incomingFrameCnt = counter + 1;
 				} else {
-					prevSet(aux + 5, key, counter + 1);
+					prevSet(e, aux + 5, key, counter + 1);
 				}
 			}
 			*len = (u8)(total - SS_MIC_LEN);
@@ -301,7 +290,8 @@ bool ss_nwkUnsecure(zb_buf_t *buf, u8 *frame, u8 hdrLen, u8 *len, u16 macSrc)
 		/* The counter of the key the neighbour leaves is kept. */
 		if (e->keySeqNum != seq && e->incomingFrameCnt != 0 &&
 		    nwkSlotFor(e->keySeqNum, &old)) {
-			prevSet(aux + 5, ss_ib.nwkSecurMaterialSet[old].key, e->incomingFrameCnt);
+			prevSet(e, aux + 5, ss_ib.nwkSecurMaterialSet[old].key,
+				e->incomingFrameCnt);
 		}
 		e->incomingFrameCnt = counter + 1;
 		e->keySeqNum = seq;

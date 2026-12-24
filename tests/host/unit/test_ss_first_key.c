@@ -10,6 +10,7 @@
 #define HDR 2
 
 ss_info_base_t ss_ib;
+tl_zb_neighbor_entry_t g_zb_neighborTbl;
 aps_pib_attributes_t aps_ib;
 zb_info_t g_zbInfo;
 sys_diagnostics_t g_sysDiags;

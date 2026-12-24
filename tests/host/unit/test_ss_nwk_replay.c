@@ -16,7 +16,9 @@ const u8 tcLinkKeyCentralDefault[16];
 const u8 linkKeyDistributedCertification[16];
 const u8 linkKeyDistributedMaster[16];
 
-static tl_zb_normal_neighbor_entry_t sender;
+tl_zb_neighbor_entry_t g_zb_neighborTbl;
+/* The entry of the sender, in the table as in the stack. */
+#define sender g_zb_neighborTbl.neighborTbl[1]
 static const u8 senderExt[8] = {1, 2, 3, 4, 5, 6, 7, 8};
 static u32 counter = 100;
 
