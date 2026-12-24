@@ -11,8 +11,8 @@ set -eu
 # occupies SRAM too.
 LIMITS="
 sampleLight:router:191192:23964:5808
-sampleSwitch:ed:144268:13396:5536
-sampleContactSensor:ed:130828:13460:5536
+sampleSwitch:ed:143180:13396:5536
+sampleContactSensor:ed:129756:13460:5536
 "
 
 tc=$1
