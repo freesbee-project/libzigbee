@@ -135,6 +135,7 @@ static void mac_csmaArm(int d)
  * fresh count of assessments and the minimum exponent. */
 static void mac_txAttemptStart(void)
 {
+	u32 slots;
 	u32 r = drv_disable_irq();
 
 	s_nb = 0;
@@ -146,7 +147,14 @@ static void mac_txAttemptStart(void)
 	/* Channel assessment needs the receiver; mac_rxStateUpdate switches it
 	 * off again when the frame is complete. */
 	rf_setTrxState(RF_STATE_RX);
-	mac_csmaArm(mac_csmaStep());
+	if (s_retry == 0) {
+		mac_csmaArm(mac_csmaStep());
+		return;
+	}
+	/* A retransmission starts after a random backoff: two hidden nodes whose
+	 * frames collided would otherwise collide again (802.15.4 7.5.6.4.3). */
+	slots = mac_rnd() & ((1u << s_be) - 1u);
+	mac_csmaArm(slots ? (int)(slots * MAC_TX_UNIT_BACKOFF_US) : MAC_TX_ZERO_BACKOFF_US);
 }
 
 /* Main context: hand the MAC's frame at the head of the queue to the
