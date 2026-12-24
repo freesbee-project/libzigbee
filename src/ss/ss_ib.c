@@ -38,24 +38,25 @@ static bool ssAddrEq(const u8 *a, const u8 *b)
 	return memcmp(a, b, EXT_ADDR_LEN) == 0;
 }
 
-static bool ssAddrIsZero(const u8 *a)
+bool ss_shortByExt(const u8 *ext, u16 *shortAddr)
 {
-	u8 i;
+	u16 i, n = (u16)zb_addressTableNumGet();
 
-	for (i = 0; i < EXT_ADDR_LEN; i++) {
-		if (a[i] != 0) {
-			return FALSE;
+	for (i = 0; i < n; i++) {
+		const tl_zb_addr_map_entry_t *e = tl_zbNwkAddrMapEntryGet(i);
+
+		if (e != NULL && e->used && ZB_IEEE_ADDR_CMP(e->extAddr, ext)) {
+			*shortAddr = e->shortAddr;
+			return TRUE;
 		}
 	}
-	return TRUE;
+	return FALSE;
 }
 
-static bool ssAddrIsFF(const u8 *a)
+bool ss_allEq(const u8 *p, u8 v, u8 n)
 {
-	u8 i;
-
-	for (i = 0; i < EXT_ADDR_LEN; i++) {
-		if (a[i] != 0xFF) {
+	while (n-- != 0) {
+		if (*p++ != v) {
 			return FALSE;
 		}
 	}
@@ -65,19 +66,8 @@ static bool ssAddrIsFF(const u8 *a)
 /* A TC address that is zero is unknown, all 0xFF means distributed. */
 static bool ssTcKnown(void)
 {
-	return !ssAddrIsZero(ss_ib.trust_center_address) && !ssAddrIsFF(ss_ib.trust_center_address);
-}
-
-static bool ssKeyIsZero(const u8 *k)
-{
-	u8 i;
-
-	for (i = 0; i < CCM_KEY_SIZE; i++) {
-		if (k[i] != 0) {
-			return FALSE;
-		}
-	}
-	return TRUE;
+	return !ss_allEq(ss_ib.trust_center_address, 0, EXT_ADDR_LEN) &&
+	       !ss_allEq(ss_ib.trust_center_address, 0xFF, EXT_ADDR_LEN);
 }
 
 /* Largest number of pairs: the address map bounds them (ss.md 4.2). */
@@ -135,63 +125,65 @@ static bool ssTcCntNotified;
 
 /* ---- incoming counters of unique pairs, in RAM (ss.md 4.2) ------------ */
 
-typedef struct {
-	addrExt_t addr;
-	u32 counter;
-	bool used;
-} ss_pairCtr_t;
+/* Parallel arrays: no padding and no flag octet per place. */
+#define PAIR_NONE 0xFF
+static addrExt_t pairAddr[TL_ZB_NWK_ADDR_MAP_NUM] _attribute_aligned_(4);
+static u32 pairCnt[TL_ZB_NWK_ADDR_MAP_NUM];
+static u8 pairUsed[(TL_ZB_NWK_ADDR_MAP_NUM + 7) / 8];
 
-static ss_pairCtr_t pairCtr[TL_ZB_NWK_ADDR_MAP_NUM];
+static bool pairIsUsed(u8 i)
+{
+	return (pairUsed[i >> 3] >> (i & 7)) & 1;
+}
 
-static ss_pairCtr_t *pairCtrFind(const u8 *addr)
+static u8 pairCtrFind(const u8 *addr)
 {
 	u8 i;
 
 	for (i = 0; i < TL_ZB_NWK_ADDR_MAP_NUM; i++) {
-		if (pairCtr[i].used && ssAddrEq(pairCtr[i].addr, addr)) {
-			return &pairCtr[i];
+		if (pairIsUsed(i) && ssAddrEq(pairAddr[i], addr)) {
+			return i;
 		}
 	}
-	return NULL;
+	return PAIR_NONE;
 }
 
-static ss_pairCtr_t *pairCtrAdd(const u8 *addr, u32 counter)
+static void pairCtrAdd(const u8 *addr, u32 counter)
 {
-	ss_pairCtr_t *p = pairCtrFind(addr);
+	u8 p = pairCtrFind(addr);
 	u8 i;
 
-	if (p == NULL) {
+	if (p == PAIR_NONE) {
 		u16 used = 0;
 
 		for (i = 0; i < TL_ZB_NWK_ADDR_MAP_NUM; i++) {
-			if (pairCtr[i].used) {
+			if (pairIsUsed(i)) {
 				used++;
-			} else if (p == NULL) {
-				p = &pairCtr[i];
+			} else if (p == PAIR_NONE) {
+				p = i;
 			}
 		}
-		if (p == NULL || used >= ssPairBound()) {
-			return NULL;
+		if (p == PAIR_NONE || used >= ssPairBound()) {
+			return;
 		}
-		memcpy(p->addr, addr, EXT_ADDR_LEN);
-		p->used = TRUE;
+		memcpy(pairAddr[p], addr, EXT_ADDR_LEN);
+		pairUsed[p >> 3] |= (u8)(1 << (p & 7));
 	}
-	p->counter = counter;
-	return p;
+	pairCnt[p] = counter;
 }
 
 static void pairCtrForget(const u8 *addr)
 {
-	ss_pairCtr_t *p = pairCtrFind(addr);
+	u8 p = pairCtrFind(addr);
 
-	if (p != NULL) {
-		p->used = FALSE;
+	if (p != PAIR_NONE) {
+		pairUsed[p >> 3] &= (u8) ~(1 << (p & 7));
 	}
 }
 
 static void pairCtrReset(void)
 {
-	memset(pairCtr, 0, sizeof pairCtr);
+	memset(pairUsed, 0, sizeof pairUsed);
 }
 
 /* ---- key pair records in NV (ss.md 4.2) -------------------------------- */
@@ -259,10 +251,7 @@ void ss_zdoInit(bool enSecurity)
 #if ZB_COORDINATOR_ROLE
 	memset(g_ssTcKeyPair, 0, sizeof g_ssTcKeyPair);
 #else
-	if (g_ssDevKeyPair.pTimeoutEvt != NULL && ev_timer_exist(g_ssDevKeyPair.pTimeoutEvt)) {
-		ev_unon_timer(g_ssDevKeyPair.pTimeoutEvt);
-	}
-	memset(&g_ssDevKeyPair, 0, sizeof g_ssDevKeyPair);
+	ss_pendingKeyDrop();
 #endif
 	pairCtrReset();
 #if ZB_COORDINATOR_ROLE
@@ -332,18 +321,15 @@ void ss_securityModeSet(ss_securityMode_e m)
 		ZB_EXCEPTION_POST(SYS_EXCEPTTION_ZB_SS_KEY_INDEX);
 		return;
 	}
-	if (m == SS_SEMODE_DISTRIBUTED) {
-		memset(ss_ib.trust_center_address, 0xFF, EXT_ADDR_LEN);
-		ss_ib.tcPolicy.updateTCLKrequired = FALSE;
-	} else {
-		memset(ss_ib.trust_center_address, 0, EXT_ADDR_LEN);
-		ss_ib.tcPolicy.updateTCLKrequired = TRUE;
-	}
+	bool distributed = (m == SS_SEMODE_DISTRIBUTED);
+
+	memset(ss_ib.trust_center_address, distributed ? 0xFF : 0, EXT_ADDR_LEN);
+	ss_ib.tcPolicy.updateTCLKrequired = !distributed;
 }
 
 bool ss_securityModeIsDistributed(void)
 {
-	return ssAddrIsFF(ss_ib.trust_center_address);
+	return ss_allEq(ss_ib.trust_center_address, 0xFF, EXT_ADDR_LEN);
 }
 
 void ss_pubLinkKeySelect(ss_pubLinkKeyOpt_e ks)
@@ -383,7 +369,8 @@ void ss_nwkKeyGenerate(u8 *nwkKey)
 
 bool ss_keyPreconfigured(void)
 {
-	return !ssKeyIsZero(ss_ib.nwkSecurMaterialSet[ss_ib.activeSecureMaterialIndex].key);
+	return !ss_allEq(ss_ib.nwkSecurMaterialSet[ss_ib.activeSecureMaterialIndex].key, 0,
+			 CCM_KEY_SIZE);
 }
 
 /* Switches to the alternate network key (ss.md 8.9, 6.2). The neighbours'
@@ -393,7 +380,7 @@ void ss_nwkKeySwitch(void)
 {
 	u8 alt = ss_ib.activeSecureMaterialIndex ^ 1;
 
-	if (ssKeyIsZero(ss_ib.nwkSecurMaterialSet[alt].key)) {
+	if (ss_allEq(ss_ib.nwkSecurMaterialSet[alt].key, 0, CCM_KEY_SIZE)) {
 		return;
 	}
 	ss_ib.activeSecureMaterialIndex = alt;
@@ -428,17 +415,20 @@ static int kpRank(const ss_dev_pair_set_t *r, const u8 *addr)
 u8 ss_devKeyPairFind(addrExt_t extAddr, ss_dev_pair_set_t *keyPair)
 {
 	ss_dev_pair_set_t rec;
-	ss_dev_pair_set_t best;
 	u8 s = 0;
 	u16 i = 0;
 	int bestRank = -1;
+	addrExt_t addr;
+
+	/* extAddr may point into *keyPair. */
+	memcpy(addr, extAddr, EXT_ADDR_LEN);
 
 	while (kpNext(&s, &i, &rec)) {
-		int r = kpRank(&rec, extAddr);
+		int r = kpRank(&rec, addr);
 
 		if (r >= 0 && (bestRank < 0 || r < bestRank)) {
 			bestRank = r;
-			best = rec;
+			*keyPair = rec;
 			if (r == 0) {
 				break;
 			}
@@ -447,9 +437,8 @@ u8 ss_devKeyPairFind(addrExt_t extAddr, ss_dev_pair_set_t *keyPair)
 	if (bestRank < 0) {
 		return NV_ITEM_NOT_FOUND;
 	}
-	*keyPair = best;
-	if (best.apsLinkKeyType == SS_UNIQUE_LINK_KEY) {
-		keyPair->incomingFrameCounter = ss_pairCounterGet(extAddr);
+	if (keyPair->apsLinkKeyType == SS_UNIQUE_LINK_KEY) {
+		keyPair->incomingFrameCounter = ss_pairCounterGet(addr);
 	}
 	return NV_SUCC;
 }
@@ -533,13 +522,13 @@ u16 ss_nodeMacAddrFromdevKeyPair(u16 start_idx, u8 num, u8 *validNum, addrExt_t 
  * stored record when the pair is not yet tracked. */
 u32 ss_pairCounterGet(const u8 *addr)
 {
-	ss_pairCtr_t *p = pairCtrFind(addr);
+	u8 p = pairCtrFind(addr);
 	ss_dev_pair_set_t rec;
 	u8 s;
 	u16 i;
 
-	if (p != NULL) {
-		return p->counter;
+	if (p != PAIR_NONE) {
+		return pairCnt[p];
 	}
 	if (kpPosOf(addr, SS_UNIQUE_LINK_KEY, &s, &i, &rec)) {
 		pairCtrAdd(addr, rec.incomingFrameCounter);
@@ -557,41 +546,41 @@ void ss_pairCounterSet(const u8 *addr, u32 value)
 bool ss_linkKeyFor(const u8 *partner, u8 *key, bool *unique)
 {
 	ss_dev_pair_set_t pair;
-	addrExt_t addr;
+	const u8 *src;
 #if !ZB_COORDINATOR_ROLE
 	ss_dev_pair_set_t *pend;
 #endif
 
-	if (ssAddrIsZero(partner) || ssAddrIsFF(partner)) {
+	if (ss_allEq(partner, 0, EXT_ADDR_LEN) || ss_allEq(partner, 0xFF, EXT_ADDR_LEN)) {
 		return FALSE;
 	}
-	memcpy(addr, partner, EXT_ADDR_LEN);
+	*unique = TRUE;
 #if !ZB_COORDINATOR_ROLE
 	pend = ss_pendingKey(partner);
 	if (pend != NULL) {
-		memcpy(key, pend->linkKey, CCM_KEY_SIZE);
-		*unique = TRUE;
-		return TRUE;
-	}
+		src = pend->linkKey;
+	} else
 #endif
-	if (ss_devKeyPairFind(addr, &pair) == NV_SUCC && ssAddrEq(pair.device_address, partner)) {
-		memcpy(key, pair.linkKey, CCM_KEY_SIZE);
+		if (ss_devKeyPairFind((u8 *)partner, &pair) == NV_SUCC &&
+		    ssAddrEq(pair.device_address, partner)) {
+		src = pair.linkKey;
 		*unique = (pair.apsLinkKeyType == SS_UNIQUE_LINK_KEY);
-		return TRUE;
-	}
-	if (ss_securityModeIsDistributed()) {
-		memcpy(key, ss_ib.distributeLinkKey, CCM_KEY_SIZE);
+	} else {
 		*unique = FALSE;
-		return TRUE;
-	}
+		if (ss_securityModeIsDistributed()) {
+			src = ss_ib.distributeLinkKey;
+		} else {
 #if ZB_COORDINATOR_ROLE
-	/* A unique TC link key means a device without a pair cannot be addressed. */
-	if (ss_ib.tcLinkKeyType == SS_UNIQUE_LINK_KEY) {
-		return FALSE;
-	}
+			/* A unique TC link key means a device without a pair
+			 * cannot be addressed. */
+			if (ss_ib.tcLinkKeyType == SS_UNIQUE_LINK_KEY) {
+				return FALSE;
+			}
 #endif
-	memcpy(key, ss_ib.tcLinkKey, CCM_KEY_SIZE);
-	*unique = FALSE;
+			src = ss_ib.tcLinkKey;
+		}
+	}
+	memcpy(key, src, CCM_KEY_SIZE);
 	return TRUE;
 }
 

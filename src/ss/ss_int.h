@@ -51,6 +51,23 @@ void ss_nwkKeySwitch(void);
  * neither slot: act on a pending "TC security on key rotation". */
 void ss_nwkKeyRotationSeen(void);
 
+/* Protection of a command for ss_cmdSend; the key identifier sits in bits 4..5. */
+#define SS_TX_APS       0x01
+#define SS_TX_NWK       0x02
+#define SS_TX_ACK       0x04
+#define SS_TX_CHILD     0x08 /* radius 1, no route discovery */
+#define SS_TX_KEYID(id) ((u8)((id) << 4))
+
+/* Hands an APS command to APS. dstExt may be NULL when not APS-secured. */
+bool ss_cmdSend(u16 dst, const u8 *dstExt, const u8 *cmd, u8 len, u8 handle, u8 flags);
+
+/* Short address of an extended address from the address map. Unlike
+ * tl_zbShortAddrByExtAddr this finds an all-zero or all-FF one as well. */
+bool ss_shortByExt(const u8 *ext, u16 *shortAddr);
+
+/* TRUE if all n octets equal v. */
+bool ss_allEq(const u8 *p, u8 v, u8 n);
+
 /* ss_cmd.c: command handlers of the joining side. */
 void ss_cmdTransportKey(zb_buf_t *buf, const ss_apsCmdInd_t *ind);
 void ss_cmdSwitchKey(zb_buf_t *buf, const ss_apsCmdInd_t *ind);

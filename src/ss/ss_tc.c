@@ -50,34 +50,6 @@ static bool tcAuthorise(const u8 *parentExt, u8 *devExt, u16 devShort, u8 sta);
 
 /* Helpers shared by the router and the coordinator. */
 
-static bool isZero(const u8 *p, u8 n)
-{
-	u8 i;
-
-	for (i = 0; i < n; i++) {
-		if (p[i] != 0) {
-			return FALSE;
-		}
-	}
-	return TRUE;
-}
-
-/* Short address of an extended address from the address map. */
-static bool shortByExt(const u8 *ext, u16 *shortAddr)
-{
-	u16 i, n = (u16)zb_addressTableNumGet();
-
-	for (i = 0; i < n; i++) {
-		const tl_zb_addr_map_entry_t *e = tl_zbNwkAddrMapEntryGet(i);
-
-		if (e != NULL && e->used && ZB_IEEE_ADDR_CMP(e->extAddr, ext)) {
-			*shortAddr = e->shortAddr;
-			return TRUE;
-		}
-	}
-	return FALSE;
-}
-
 /* The IEEE source field of a Transport-Key: own address, or all 0xFF in a
  * distributed network (ss.md 8.1). */
 static void sourceIeee(u8 *out)
@@ -128,40 +100,6 @@ static u8 buildActiveNetworkKey(u8 *cmd, const u8 *devExt)
 	return buildKey(cmd, SS_STANDARD_NETWORK_KEY, key, ss_ib.activeKeySeqNum, devExt);
 }
 
-/* Command without APS security (broadcast or NWK-only). */
-static bool sendPlain(u16 dst, const u8 *cmd, u8 len, u8 handle, bool nwkSec)
-{
-	aps_cmdReq_t req;
-
-	memset(&req, 0, sizeof(req));
-	req.dstAddr = dst;
-	req.cmd = cmd;
-	req.len = len;
-	req.handle = handle;
-	req.nwkSecure = nwkSec;
-	return aps_cmdSend(&req);
-}
-
-/* Command to a device, APS-secured with the link key of the device. */
-static bool sendKeyDirect(u16 dst, const u8 *devExt, const u8 *cmd, u8 len, u8 keyId, bool apsSec,
-			  bool nwkSec, u8 radius, bool noRoute, u8 handle)
-{
-	aps_cmdReq_t req;
-
-	memset(&req, 0, sizeof(req));
-	req.dstAddr = dst;
-	memcpy(req.dstExt, devExt, SS_IEEE_LEN);
-	req.cmd = cmd;
-	req.len = len;
-	req.handle = handle;
-	req.apsSecure = apsSec;
-	req.keyId = keyId;
-	req.nwkSecure = nwkSec;
-	req.radius = radius;
-	req.noRouteDiscovery = noRoute;
-	return aps_cmdSend(&req);
-}
-
 /* Command to a device through its parent: Tunnel (ss.md 8.6), with the inner
  * Transport-Key APS-secured with the link key of the device. */
 static bool sendKeyViaParent(u16 parent, const u8 *devExt, const u8 *cmd, u8 len, u8 keyId)
@@ -185,7 +123,7 @@ static bool sendKeyViaParent(u16 parent, const u8 *devExt, const u8 *cmd, u8 len
 	tun[0] = SS_CMD_TUNNEL;
 	memcpy(tun + 1, devExt, SS_IEEE_LEN);
 	memcpy(tun + 9, apdu, n);
-	return sendPlain(parent, tun, (u8)(9 + n), APS_CMD_HANDLE_CMD_TUNNEL, TRUE);
+	return ss_cmdSend(parent, NULL, tun, (u8)(9 + n), APS_CMD_HANDLE_CMD_TUNNEL, SS_TX_NWK);
 }
 
 /* Network key directly to a joining child: radius 1, no route discovery,
@@ -195,8 +133,8 @@ static bool sendNetworkKeyDirect(u16 dst, const u8 *devExt)
 	u8 cmd[SS_TK_NWK_LEN];
 	u8 len = buildActiveNetworkKey(cmd, devExt);
 
-	return sendKeyDirect(dst, devExt, cmd, len, SS_KEYID_KEY_TRANSPORT, TRUE, FALSE, 1, TRUE,
-			     APS_CMD_HANDLE_TRANSPORT_KEY);
+	return ss_cmdSend(dst, devExt, cmd, len, APS_CMD_HANDLE_TRANSPORT_KEY,
+			  SS_TX_APS | SS_TX_CHILD | SS_TX_KEYID(SS_KEYID_KEY_TRANSPORT));
 }
 
 /* Update-Device to the TC (ss.md 8.2). A router sends it when a child joins,
@@ -206,21 +144,18 @@ static ev_timer_event_t s_updTimer;
 static bool s_updPending;
 static u8 s_updCmd[SS_UD_LEN];
 
+static void updSend(const u8 *cmd, u8 flags)
+{
+	ss_cmdSend(SS_SHORT_TC, ss_ib.trust_center_address, cmd, SS_UD_LEN,
+		   APS_CMD_HANDLE_UPDATE_DEVICE, flags);
+}
+
+#define SS_TX_UPD_SECURED (SS_TX_APS | SS_TX_NWK | SS_TX_KEYID(SS_KEYID_DATA))
+
 static int updSecondCb(void *data)
 {
-	aps_cmdReq_t req;
-
 	(void)data;
-	memset(&req, 0, sizeof(req));
-	req.dstAddr = SS_SHORT_TC;
-	memcpy(req.dstExt, ss_ib.trust_center_address, SS_IEEE_LEN);
-	req.cmd = s_updCmd;
-	req.len = SS_UD_LEN;
-	req.handle = APS_CMD_HANDLE_UPDATE_DEVICE;
-	req.apsSecure = TRUE;
-	req.keyId = SS_KEYID_DATA;
-	req.nwkSecure = TRUE;
-	aps_cmdSend(&req);
+	updSend(s_updCmd, SS_TX_UPD_SECURED);
 	s_updPending = FALSE;
 	return -1; /* one copy */
 }
@@ -228,33 +163,21 @@ static int updSecondCb(void *data)
 static void sendUpdateDevice(const u8 *ext, u16 shortAddr, u8 status)
 {
 	u8 cmd[SS_UD_LEN];
-	aps_cmdReq_t req;
 
 	cmd[0] = SS_CMD_UPDATE_DEVICE;
 	memcpy(cmd + 1, ext, SS_IEEE_LEN);
 	zbi_put16(cmd + 9, shortAddr);
 	cmd[11] = status;
 
-	memset(&req, 0, sizeof(req));
-	req.dstAddr = SS_SHORT_TC;
-	memcpy(req.dstExt, ss_ib.trust_center_address, SS_IEEE_LEN);
-	req.cmd = cmd;
-	req.len = SS_UD_LEN;
-	req.handle = APS_CMD_HANDLE_UPDATE_DEVICE;
-	req.nwkSecure = TRUE;
-
 	if (ss_ib.tcLinkKeyType == SS_UNIQUE_LINK_KEY) {
 		/* Unique TC link key: APS-secured only. */
-		req.apsSecure = TRUE;
-		req.keyId = SS_KEYID_DATA;
-		aps_cmdSend(&req);
+		updSend(cmd, SS_TX_UPD_SECURED);
 		return;
 	}
 	/* Global key: one copy without APS security now, one with it after 20 ms.
 	 * With aps_updateDevice_holdApsSecurity only the first form. While a second
 	 * copy waits, a new one is sent as the first form only. */
-	req.apsSecure = FALSE;
-	aps_cmdSend(&req);
+	updSend(cmd, SS_TX_NWK);
 	if (aps_ib.aps_updateDevice_holdApsSecurity || s_updPending) {
 		return;
 	}
@@ -272,12 +195,10 @@ static void sendUpdateDevice(const u8 *ext, u16 shortAddr, u8 status)
 /* Join of a device to this router or to the coordinator (ss.md 8.3). */
 void ss_deviceJoined(const ss_joinInfo_t *info)
 {
-	u8 ext[SS_IEEE_LEN];
-	u16 shortAddr;
+	u8 *ext = (u8 *)info->extAddr;
+	u16 shortAddr = info->shortAddr;
 	u8 sta;
 
-	memcpy(ext, info->extAddr, SS_IEEE_LEN);
-	shortAddr = info->shortAddr;
 	if (info->secureRejoin) {
 		sta = SS_STANDARD_DEV_SECURED_REJOIN;
 	} else if (info->method == NLME_REJOIN_METHOD_ASSOCIATION ||
@@ -311,13 +232,10 @@ void ss_deviceJoined(const ss_joinInfo_t *info)
 void ss_childLeft(const u8 *extAddr, u16 shortAddr)
 {
 #if !ZB_COORDINATOR_ROLE
-	u8 ext[SS_IEEE_LEN];
-
 	if (ss_securityModeIsDistributed() || ZB_IEEE_ADDR_IS_ZERO(ss_ib.trust_center_address)) {
 		return;
 	}
-	memcpy(ext, extAddr, SS_IEEE_LEN);
-	sendUpdateDevice(ext, shortAddr, SS_DEV_LEFT);
+	sendUpdateDevice(extAddr, shortAddr, SS_DEV_LEFT);
 #else
 	(void)extAddr;
 	(void)shortAddr;
@@ -332,33 +250,36 @@ u8 zb_apsmeTransportKeyReq(ss_apsmeTransportKeyReq_t *pTransportKeyReq)
 	u8 keyId;
 	bool ok;
 	u16 dst;
+	u8 type;
 
 	if (pTransportKeyReq == NULL) {
 		return ZDO_NOT_PERMITTED;
 	}
-	if (pTransportKeyReq->keyType != SS_STANDARD_NETWORK_KEY &&
-	    pTransportKeyReq->keyType != SS_TC_LINK_KEY) {
+	type = pTransportKeyReq->keyType;
+	if (type != SS_STANDARD_NETWORK_KEY && type != SS_TC_LINK_KEY) {
 		return ZDO_NOT_PERMITTED;
 	}
-	len = buildKey(cmd, pTransportKeyReq->keyType, pTransportKeyReq->key,
-		       pTransportKeyReq->keySeqNum, pTransportKeyReq->dstAddr);
-	keyId = keyIdFor(pTransportKeyReq->keyType);
+	len = buildKey(cmd, type, pTransportKeyReq->key, pTransportKeyReq->keySeqNum,
+		       pTransportKeyReq->dstAddr);
+	keyId = keyIdFor(type);
 
-	if (pTransportKeyReq->keyType == SS_STANDARD_NETWORK_KEY &&
-	    isZero(pTransportKeyReq->dstAddr, SS_IEEE_LEN)) {
-		ok = sendPlain(SS_SHORT_BROADCAST, cmd, len, APS_CMD_HANDLE_TRANSPORT_KEY, TRUE);
+	if (type == SS_STANDARD_NETWORK_KEY &&
+	    ss_allEq(pTransportKeyReq->dstAddr, 0, SS_IEEE_LEN)) {
+		ok = ss_cmdSend(SS_SHORT_BROADCAST, NULL, cmd, len, APS_CMD_HANDLE_TRANSPORT_KEY,
+				SS_TX_NWK);
 	} else if (pTransportKeyReq->relayByParent) {
-		if (!shortByExt(pTransportKeyReq->partnerAddr, &dst)) {
+		if (!ss_shortByExt(pTransportKeyReq->partnerAddr, &dst)) {
 			return ZDO_NOT_PERMITTED;
 		}
 		ok = sendKeyViaParent(dst, pTransportKeyReq->dstAddr, cmd, len, keyId);
 	} else {
-		if (!shortByExt(pTransportKeyReq->dstAddr, &dst)) {
+		if (!ss_shortByExt(pTransportKeyReq->dstAddr, &dst)) {
 			return ZDO_NOT_PERMITTED;
 		}
-		ok = sendKeyDirect(dst, pTransportKeyReq->dstAddr, cmd, len, keyId, TRUE,
-				   pTransportKeyReq->nwkSecurity != 0, 0, FALSE,
-				   APS_CMD_HANDLE_TRANSPORT_KEY);
+		ok = ss_cmdSend(dst, pTransportKeyReq->dstAddr, cmd, len,
+				APS_CMD_HANDLE_TRANSPORT_KEY,
+				(u8)(SS_TX_APS | SS_TX_KEYID(keyId) |
+				     (pTransportKeyReq->nwkSecurity != 0 ? SS_TX_NWK : 0)));
 	}
 	return ok ? ZDO_SUCCESS : ZDO_NOT_PERMITTED;
 }
@@ -377,18 +298,6 @@ static u16 tcLifetime(void)
 		s = 1;
 	}
 	return (u16)s;
-}
-
-static bool isAllOnes(const u8 *p, u8 n)
-{
-	u8 i;
-
-	for (i = 0; i < n; i++) {
-		if (p[i] != 0xff) {
-			return FALSE;
-		}
-	}
-	return TRUE;
 }
 
 static bool sendNetworkKeyViaParent(u16 parent, const u8 *devExt)
@@ -468,24 +377,16 @@ static bool tcAuthorise(const u8 *parentExt, u8 *devExt, u16 devShort, u8 sta)
 static void sendConfirmKey(u16 dst, u8 *devExt, u8 status)
 {
 	u8 cmd[SS_CK_LEN];
-	aps_cmdReq_t req;
+	u8 flags = SS_TX_NWK | SS_TX_ACK | SS_TX_KEYID(SS_KEYID_DATA);
 
 	cmd[0] = SS_CMD_CONFIRM_KEY;
 	cmd[1] = status;
 	cmd[2] = SS_TC_LINK_KEY;
 	memcpy(cmd + 3, devExt, SS_IEEE_LEN);
-
-	memset(&req, 0, sizeof(req));
-	req.dstAddr = dst;
-	memcpy(req.dstExt, devExt, SS_IEEE_LEN);
-	req.cmd = cmd;
-	req.len = SS_CK_LEN;
-	req.handle = APS_CMD_HANDLE_CONFIRM_KEY;
-	req.apsSecure = (status == APS_STATUS_SUCCESS);
-	req.keyId = SS_KEYID_DATA;
-	req.nwkSecure = TRUE;
-	req.ackRequest = TRUE;
-	aps_cmdSend(&req);
+	if (status == APS_STATUS_SUCCESS) {
+		flags |= SS_TX_APS;
+	}
+	ss_cmdSend(dst, devExt, cmd, SS_CK_LEN, APS_CMD_HANDLE_CONFIRM_KEY, flags);
 }
 
 /* Update-Device (ss.md 8.2): the router reports a join, rejoin or leave. */
@@ -505,7 +406,8 @@ void ss_cmdUpdateDevice(zb_buf_t *buf, const ss_apsCmdInd_t *ind)
 		return;
 	}
 	/* The sender's address must be known (zero when the map has none). */
-	if (zb_address_ieee_by_short(ind->srcAddr, srcExt) != 0 || isZero(srcExt, SS_IEEE_LEN)) {
+	if (zb_address_ieee_by_short(ind->srcAddr, srcExt) != 0 ||
+	    ss_allEq(srcExt, 0, SS_IEEE_LEN)) {
 		return;
 	}
 	found = ss_devKeyPairFind(srcExt, &pair) == NV_SUCC;
@@ -548,11 +450,11 @@ void ss_cmdRequestKey(zb_buf_t *buf, const ss_apsCmdInd_t *ind)
 		return;
 	}
 	if (ss_securityModeIsDistributed() || zb_address_ieee_by_short(ind->srcAddr, ext) != 0 ||
-	    isZero(ext, SS_IEEE_LEN)) {
+	    ss_allEq(ext, 0, SS_IEEE_LEN)) {
 		return;
 	}
 	/* The owner of the key is the sender, and the auxiliary header names it. */
-	if (!isZero(ind->sec.srcExt, SS_IEEE_LEN) && !ZB_IEEE_ADDR_CMP(ind->sec.srcExt, ext)) {
+	if (!ss_allEq(ind->sec.srcExt, 0, SS_IEEE_LEN) && !ZB_IEEE_ADDR_CMP(ind->sec.srcExt, ext)) {
 		return;
 	}
 	switch (ss_ib.tcPolicy.allowTCLKrequest) {
@@ -593,8 +495,8 @@ void ss_cmdRequestKey(zb_buf_t *buf, const ss_apsCmdInd_t *ind)
 
 	/* Secured with the previous link key: the new one is not stored yet. */
 	buildKey(cmd, SS_TC_LINK_KEY, slot->keyPair.linkKey, 0, ext);
-	sendKeyDirect(ind->srcAddr, ext, cmd, SS_TK_LINK_LEN, SS_KEYID_KEY_LOAD, TRUE, TRUE, 0,
-		      FALSE, APS_CMD_HANDLE_TRANSPORT_KEY);
+	ss_cmdSend(ind->srcAddr, ext, cmd, SS_TK_LINK_LEN, APS_CMD_HANDLE_TRANSPORT_KEY,
+		   SS_TX_APS | SS_TX_NWK | SS_TX_KEYID(SS_KEYID_KEY_LOAD));
 }
 
 /* Verify-Key (ss.md 8.7). */
@@ -690,7 +592,7 @@ static bool altMatches(u8 seq)
 {
 	ss_material_set_t *alt = altSlot();
 
-	if (isZero(alt->key, CCM_KEY_SIZE) || alt->keySeqNum != seq) {
+	if (ss_allEq(alt->key, 0, CCM_KEY_SIZE) || alt->keySeqNum != seq) {
 		return FALSE;
 	}
 	return (u8)(seq - ss_ib.activeKeySeqNum) >= 1 && (u8)(seq - ss_ib.activeKeySeqNum) <= 127;
@@ -709,15 +611,16 @@ static void updSendTransportKey(void)
 
 		memset(zero, 0, sizeof(zero));
 		len = buildKey(cmd, SS_STANDARD_NETWORK_KEY, alt->key, alt->keySeqNum, zero);
-		ok = sendPlain(SS_SHORT_BROADCAST, cmd, len, APS_CMD_HANDLE_NWK_KEY, TRUE);
+		ok = ss_cmdSend(SS_SHORT_BROADCAST, NULL, cmd, len, APS_CMD_HANDLE_NWK_KEY,
+				SS_TX_NWK);
 	} else {
-		if (!shortByExt(s_upd.dst, &dst)) {
+		if (!ss_shortByExt(s_upd.dst, &dst)) {
 			s_upd.state = UPD_IDLE;
 			return;
 		}
 		len = buildKey(cmd, SS_STANDARD_NETWORK_KEY, alt->key, alt->keySeqNum, s_upd.dst);
-		ok = sendKeyDirect(dst, s_upd.dst, cmd, len, SS_KEYID_KEY_TRANSPORT, TRUE, TRUE, 0,
-				   FALSE, APS_CMD_HANDLE_NWK_KEY);
+		ok = ss_cmdSend(dst, s_upd.dst, cmd, len, APS_CMD_HANDLE_NWK_KEY,
+				SS_TX_APS | SS_TX_NWK | SS_TX_KEYID(SS_KEYID_KEY_TRANSPORT));
 	}
 	s_upd.state = ok ? UPD_TK_SENT : UPD_IDLE;
 }
@@ -729,7 +632,8 @@ static void updSendSwitch(void)
 
 	cmd[0] = SS_CMD_SWITCH_KEY;
 	cmd[1] = altSlot()->keySeqNum;
-	ok = sendPlain(SS_SHORT_BROADCAST, cmd, SS_SW_LEN_TC, APS_CMD_HANDLE_SWITCH_KEY, TRUE);
+	ok = ss_cmdSend(SS_SHORT_BROADCAST, NULL, cmd, SS_SW_LEN_TC, APS_CMD_HANDLE_SWITCH_KEY,
+			SS_TX_NWK);
 	s_upd.state = ok ? UPD_SWITCH_SENT : UPD_IDLE;
 }
 
@@ -740,7 +644,7 @@ u8 zb_tcUpdateNwkKey(ss_tcUpdateNwkKey_t *pTcUpdateNwkKey)
 	ss_material_set_t *alt;
 
 	if (pTcUpdateNwkKey == NULL || s_upd.state != UPD_IDLE || s_appSwitch ||
-	    ss_securityModeIsDistributed() || isZero(pTcUpdateNwkKey->key, CCM_KEY_SIZE)) {
+	    ss_securityModeIsDistributed() || ss_allEq(pTcUpdateNwkKey->key, 0, CCM_KEY_SIZE)) {
 		return ZDO_NOT_PERMITTED;
 	}
 	alt = altSlot();
@@ -753,7 +657,7 @@ u8 zb_tcUpdateNwkKey(ss_tcUpdateNwkKey_t *pTcUpdateNwkKey)
 		alt->keyType = SS_STANDARD_NETWORK_KEY;
 		zdo_ssInfoSaveToFlash();
 	}
-	s_upd.broadcast = isZero(pTcUpdateNwkKey->dstAddr, SS_IEEE_LEN);
+	s_upd.broadcast = ss_allEq(pTcUpdateNwkKey->dstAddr, 0, SS_IEEE_LEN);
 	memcpy(s_upd.dst, pTcUpdateNwkKey->dstAddr, SS_IEEE_LEN);
 	s_upd.state = UPD_WAIT_SEND;
 	s_upd.countdown = 1;
@@ -770,13 +674,13 @@ u8 zb_apsmeSwitchKeyReq(ss_apsmeSwitchKeyReq_t *pSwitchKeyReq)
 	if (pSwitchKeyReq == NULL || s_upd.state != UPD_IDLE || s_appSwitch) {
 		return ZDO_NOT_PERMITTED;
 	}
-	broadcast = isAllOnes(pSwitchKeyReq->dstAddr, SS_IEEE_LEN);
-	if (!broadcast && !shortByExt(pSwitchKeyReq->dstAddr, &dst)) {
+	broadcast = ss_allEq(pSwitchKeyReq->dstAddr, 0xff, SS_IEEE_LEN);
+	if (!broadcast && !ss_shortByExt(pSwitchKeyReq->dstAddr, &dst)) {
 		return ZDO_NOT_PERMITTED;
 	}
 	cmd[0] = SS_CMD_SWITCH_KEY;
 	cmd[1] = pSwitchKeyReq->keySeqNum;
-	if (!sendPlain(dst, cmd, SS_SW_LEN_TC, APS_CMD_HANDLE_SWITCH_KEY, TRUE)) {
+	if (!ss_cmdSend(dst, NULL, cmd, SS_SW_LEN_TC, APS_CMD_HANDLE_SWITCH_KEY, SS_TX_NWK)) {
 		return ZDO_NOT_PERMITTED;
 	}
 	s_appSwitch = TRUE;
@@ -790,13 +694,14 @@ u8 zb_apsmeRemoveDevReq(ss_apsmeRemoveDeviceReq_t *pRemoveDevReq)
 	u8 cmd[SS_RM_LEN_TC];
 	u16 parent;
 
-	if (pRemoveDevReq == NULL || !shortByExt(pRemoveDevReq->parentAddr, &parent)) {
+	if (pRemoveDevReq == NULL || !ss_shortByExt(pRemoveDevReq->parentAddr, &parent)) {
 		return ZDO_NOT_PERMITTED;
 	}
 	cmd[0] = SS_CMD_REMOVE_DEVICE;
 	memcpy(cmd + 1, pRemoveDevReq->targetExtAddr, SS_IEEE_LEN);
-	return sendKeyDirect(parent, pRemoveDevReq->parentAddr, cmd, SS_RM_LEN_TC, SS_KEYID_DATA,
-			     TRUE, TRUE, 0, FALSE, APS_CMD_HANDLE_REMOVE_DEVICE)
+	return ss_cmdSend(parent, pRemoveDevReq->parentAddr, cmd, SS_RM_LEN_TC,
+			  APS_CMD_HANDLE_REMOVE_DEVICE,
+			  SS_TX_APS | SS_TX_NWK | SS_TX_KEYID(SS_KEYID_DATA))
 		       ? ZDO_SUCCESS
 		       : ZDO_NOT_PERMITTED;
 }

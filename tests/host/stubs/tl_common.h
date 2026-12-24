@@ -3,6 +3,8 @@
 #ifndef TL_COMMON_STUB_H
 #define TL_COMMON_STUB_H
 
+#include <string.h>
+
 typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned int u32;

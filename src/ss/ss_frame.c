@@ -38,18 +38,6 @@ static bool fAddrEq(const u8 *a, const u8 *b)
 }
 #endif
 
-static bool fKeyIsZero(const u8 *k)
-{
-	u8 i;
-
-	for (i = 0; i < CCM_KEY_SIZE; i++) {
-		if (k[i] != 0) {
-			return FALSE;
-		}
-	}
-	return TRUE;
-}
-
 /* Nonce (ss.md 6.1): source IEEE address, frame counter, security control. */
 static void nonceBuild(u8 *n, const u8 *ieee, u32 counter, u8 sc)
 {
@@ -102,7 +90,7 @@ static bool nwkSlotFor(u8 seq, u8 *slot)
 		u8 idx = (u8)(first ^ i);
 		const ss_material_set_t *m = &ss_ib.nwkSecurMaterialSet[idx];
 
-		if (!fKeyIsZero(m->key) && m->keySeqNum == seq) {
+		if (!ss_allEq(m->key, 0, CCM_KEY_SIZE) && m->keySeqNum == seq) {
 			*slot = idx;
 			return TRUE;
 		}
@@ -155,19 +143,46 @@ static void prevSet(const u8 *ext, const u8 *key, u32 expected)
 	prevCnt[i].expected = expected;
 }
 
+/* CCM* over [aad][payload][MIC] in place. The nonce carries the own address,
+ * and aux, the auxiliary header at the end of aad, is authenticated with
+ * level 5 and sent with level 0. */
+static bool ccmSeal(u8 *key, u8 *aux, u32 counter, u8 *aad, u8 aadLen, u8 *payload, u8 payloadLen)
+{
+	u8 nonce[SS_NONCE_LEN];
+	u8 *mic = payload + payloadLen;
+	u8 sc = aux[0];
+	u8 sts;
+
+	nonceBuild(nonce, g_zbNIB.ieeeAddr, counter, (u8)(sc | SS_LEVEL));
+	aux[0] = (u8)(sc | SS_LEVEL);
+	sts = aes_ccmAuthTran(SS_MIC_LEN, key, nonce, payload, payloadLen, aad, aadLen, mic);
+	if (sts == 0) {
+		sts = aes_ccmEncTran(SS_MIC_LEN, key, nonce, payload, payloadLen, aad, aadLen, mic);
+	}
+	aux[0] = sc;
+	return sts == 0;
+}
+
+/* Decrypts in place and checks the tag, which DecTran leaves in the MIC. */
+static bool ccmOpen(u8 *key, u8 *nonce, u8 *aad, u8 aadLen, u8 *payload, u8 payloadLen)
+{
+	u8 *mic = payload + payloadLen;
+
+	aes_ccmDecTran(SS_MIC_LEN, key, nonce, payload, payloadLen, aad, aadLen, mic);
+	return aes_ccmDecAuthTran(SS_MIC_LEN, key, nonce, payload, payloadLen, aad, aadLen, mic) ==
+	       0;
+}
+
 bool ss_nwkSecure(u8 *frame, u8 hdrLen, u8 payloadLen)
 {
 	u8 *aux = frame + hdrLen;
 	u8 *payload = aux + SS_NWK_AUX_LEN;
-	u8 *mic = payload + payloadLen;
 	const ss_material_set_t *m = &ss_ib.nwkSecurMaterialSet[ss_ib.activeSecureMaterialIndex];
 	u8 sc = (u8)((SS_SECUR_NWK_KEY << SS_SC_KEYID_SHIFT) | SS_SC_EXT);
 	u8 aadLen = (u8)(hdrLen + SS_NWK_AUX_LEN);
-	u8 nonce[SS_NONCE_LEN];
 	u32 counter;
-	u8 sts;
 
-	if (fKeyIsZero(m->key)) {
+	if (ss_allEq(m->key, 0, CCM_KEY_SIZE)) {
 		return FALSE;
 	}
 	if (!ss_frameCounterTake(&counter)) {
@@ -179,16 +194,7 @@ bool ss_nwkSecure(u8 *frame, u8 hdrLen, u8 payloadLen)
 	memcpy(aux + 5, g_zbNIB.ieeeAddr, EXT_ADDR_LEN);
 	aux[13] = m->keySeqNum;
 
-	nonceBuild(nonce, g_zbNIB.ieeeAddr, counter, (u8)(sc | SS_LEVEL));
-	aux[0] = (u8)(sc | SS_LEVEL);
-	sts = aes_ccmAuthTran(SS_MIC_LEN, (u8 *)m->key, nonce, payload, payloadLen, frame, aadLen,
-			      mic);
-	if (sts == 0) {
-		sts = aes_ccmEncTran(SS_MIC_LEN, (u8 *)m->key, nonce, payload, payloadLen, frame,
-				     aadLen, mic);
-	}
-	aux[0] = sc; /* transmitted with level 0 */
-	return sts == 0;
+	return ccmSeal((u8 *)m->key, aux, counter, frame, aadLen, payload, payloadLen);
 }
 
 /* NWK status to ZDO (ss.md 6.2). NWK takes ownership of the buffer it is
@@ -215,23 +221,18 @@ bool ss_nwkUnsecure(zb_buf_t *buf, u8 *frame, u8 hdrLen, u8 *len, u16 macSrc)
 	u8 slot;
 	u32 counter;
 	u8 nonce[SS_NONCE_LEN];
-	u8 *mic;
 	u16 payloadLen;
 	const u8 *key;
 	u32 expected = 0;
 	bool active;
 
 	if (total < (u8)(aadLen + SS_MIC_LEN)) {
-		g_sysDiags.nwkDecryptFailures++;
-		zb_buf_free(buf);
-		return FALSE;
+		goto undecryptable;
 	}
 	sc = aux[0];
 	keyId = (u8)((sc >> SS_SC_KEYID_SHIFT) & SS_SC_KEYID_MASK);
 	if ((sc & SS_SC_EXT) == 0 || keyId != SS_SECUR_NWK_KEY) {
-		g_sysDiags.nwkDecryptFailures++;
-		zb_buf_free(buf);
-		return FALSE;
+		goto undecryptable;
 	}
 
 	counter = zbi_get32(aux + 1);
@@ -241,13 +242,7 @@ bool ss_nwkUnsecure(zb_buf_t *buf, u8 *frame, u8 hdrLen, u8 *len, u16 macSrc)
 	seq = aux[13];
 
 	if (counter == SS_FRAMECOUNT_MAX) {
-		g_sysDiags.nwkFCFailure++;
-		if (e != NULL) {
-			e->frameCounterFailCnt++;
-		}
-		nwkStatusInd(macSrc, NWK_COMMAND_STATUS_BAD_FRAME_COUNTER);
-		zb_buf_free(buf);
-		return FALSE;
+		goto stale;
 	}
 	if (!nwkSlotFor(seq, &slot)) {
 		g_sysDiags.nwkDecryptFailures++;
@@ -255,8 +250,7 @@ bool ss_nwkUnsecure(zb_buf_t *buf, u8 *frame, u8 hdrLen, u8 *len, u16 macSrc)
 		 * use: rejoin the Trust Center (ss.md 8.1). */
 		ss_nwkKeyRotationSeen();
 		nwkStatusInd(macSrc, NWK_COMMAND_STATUS_BAD_KEY_SEQUENCE_NUMBER);
-		zb_buf_free(buf);
-		return FALSE;
+		goto drop;
 	}
 
 	/* The expected counter belongs to the key it was set under: the entry
@@ -273,25 +267,15 @@ bool ss_nwkUnsecure(zb_buf_t *buf, u8 *frame, u8 hdrLen, u8 *len, u16 macSrc)
 		}
 	}
 	if (counter < expected) {
-		g_sysDiags.nwkFCFailure++;
-		e->frameCounterFailCnt++;
-		nwkStatusInd(macSrc, NWK_COMMAND_STATUS_BAD_FRAME_COUNTER);
-		zb_buf_free(buf);
-		return FALSE;
+		goto stale;
 	}
 
-	mic = frame + total - SS_MIC_LEN;
 	payloadLen = (u16)(total - aadLen - SS_MIC_LEN);
 	nonceBuild(nonce, aux + 5, counter, (u8)(sc | SS_LEVEL));
 	aux[0] = (u8)(sc | SS_LEVEL);
-	/* Decrypt in place, then check the tag, which DecTran leaves in mic. */
-	aes_ccmDecTran(SS_MIC_LEN, ss_ib.nwkSecurMaterialSet[slot].key, nonce, payload, payloadLen,
-		       frame, aadLen, mic);
-	if (aes_ccmDecAuthTran(SS_MIC_LEN, ss_ib.nwkSecurMaterialSet[slot].key, nonce, payload,
-			       payloadLen, frame, aadLen, mic) != 0) {
-		g_sysDiags.nwkDecryptFailures++;
-		zb_buf_free(buf);
-		return FALSE;
+	if (!ccmOpen(ss_ib.nwkSecurMaterialSet[slot].key, nonce, frame, aadLen, payload,
+		     (u8)payloadLen)) {
+		goto undecryptable;
 	}
 
 	/* Verified. */
@@ -333,6 +317,19 @@ bool ss_nwkUnsecure(zb_buf_t *buf, u8 *frame, u8 hdrLen, u8 *len, u16 macSrc)
 #endif
 	*len = (u8)(total - SS_MIC_LEN);
 	return TRUE;
+
+stale:
+	g_sysDiags.nwkFCFailure++;
+	if (e != NULL) {
+		e->frameCounterFailCnt++;
+	}
+	nwkStatusInd(macSrc, NWK_COMMAND_STATUS_BAD_FRAME_COUNTER);
+	goto drop;
+undecryptable:
+	g_sysDiags.nwkDecryptFailures++;
+drop:
+	zb_buf_free(buf);
+	return FALSE;
 }
 
 /* ---- APS (ss.md 6.3, 6.4) ---------------------------------------------- */
@@ -342,15 +339,12 @@ bool ss_apsSecure(u8 *apdu, u8 hdrLen, u8 payloadLen, const u8 *dst, u8 keyId, b
 	u8 auxLen = SS_APS_AUX_LEN(keyId, extNonce);
 	u8 *aux = apdu + hdrLen;
 	u8 *payload = aux + auxLen;
-	u8 *mic = payload + payloadLen;
 	u8 aadLen = (u8)(hdrLen + auxLen);
 	u8 base[CCM_KEY_SIZE];
 	u8 key[CCM_KEY_SIZE];
-	u8 nonce[SS_NONCE_LEN];
 	u8 sc;
 	u32 counter;
 	bool unique;
-	u8 sts;
 
 	/* Without a security level no APS security is applied (ss.md 6.3). */
 	if (ss_ib.securityLevel == 0) {
@@ -360,7 +354,7 @@ bool ss_apsSecure(u8 *apdu, u8 hdrLen, u8 payloadLen, const u8 *dst, u8 keyId, b
 	    keyId != SS_KEYID_KEY_LOAD) {
 		return FALSE;
 	}
-	if (!ss_linkKeyFor(dst, base, &unique) || fKeyIsZero(base)) {
+	if (!ss_linkKeyFor(dst, base, &unique) || ss_allEq(base, 0, CCM_KEY_SIZE)) {
 		return FALSE;
 	}
 	apsDerive(keyId, base, key);
@@ -376,74 +370,83 @@ bool ss_apsSecure(u8 *apdu, u8 hdrLen, u8 payloadLen, const u8 *dst, u8 keyId, b
 	}
 
 	/* The nonce always carries the own address, also when it is not sent. */
-	nonceBuild(nonce, g_zbNIB.ieeeAddr, counter, (u8)(sc | SS_LEVEL));
-	aux[0] = (u8)(sc | SS_LEVEL);
-	sts = aes_ccmAuthTran(SS_MIC_LEN, key, nonce, payload, payloadLen, apdu, aadLen, mic);
-	if (sts == 0) {
-		sts = aes_ccmEncTran(SS_MIC_LEN, key, nonce, payload, payloadLen, apdu, aadLen,
-				     mic);
-	}
-	aux[0] = sc;
-	return sts == 0;
+	return ccmSeal(key, aux, counter, apdu, aadLen, payload, payloadLen);
 }
 
-/* One candidate key of a received APS frame. On a MIC failure the payload and
- * the tag are returned to their received form, so the next candidate starts
- * from the same ciphertext. */
-static u8 apsTry(const u8 *base, u8 keyId, bool unique, u32 expected, u32 counter, const u8 *srcExt,
-		 u8 sc, u8 *apdu, u8 aadLen, u8 *payload, u8 payloadLen, u8 *mic)
+/* A received APS frame while candidate keys are tried. */
+typedef struct {
+	u8 *apdu;
+	u8 *mic;
+	ss_apsSecInfo_t *info;
+	u8 *len;
+	u8 *auxLen;
+	u32 counter;
+	u8 aadLen;
+	u8 payloadLen;
+	u8 al;
+	u8 sc;
+	u8 keyId;
+	addrExt_t srcExt;
+} _attribute_aligned_(4) apsRx_t;
+
+/* One candidate key. On a MIC failure the payload and the tag are returned to
+ * their received form, so the next candidate starts from the same ciphertext.
+ * On success the results for the caller are written. */
+static u8 apsTry(const apsRx_t *rx, const u8 *base, bool unique, u32 expected)
 {
 	u8 key[CCM_KEY_SIZE];
 	u8 nonce[SS_NONCE_LEN];
+	u8 *payload = rx->apdu + rx->aadLen;
+	ss_apsSecInfo_t *info = rx->info;
 
-	if (fKeyIsZero(base)) {
+	if (ss_allEq(base, 0, CCM_KEY_SIZE)) {
 		return APS_TRY_NOKEY;
 	}
-	if (unique && counter < expected) {
+	if (unique && rx->counter < expected) {
 		return APS_TRY_COUNTER;
 	}
-	apsDerive(keyId, base, key);
-	nonceBuild(nonce, srcExt, counter, sc);
-	aes_ccmDecTran(SS_MIC_LEN, key, nonce, payload, payloadLen, apdu, aadLen, mic);
-	if (aes_ccmDecAuthTran(SS_MIC_LEN, key, nonce, payload, payloadLen, apdu, aadLen, mic) ==
-	    0) {
-		return APS_TRY_OK;
+	apsDerive(rx->keyId, base, key);
+	nonceBuild(nonce, rx->srcExt, rx->counter, rx->sc);
+	if (!ccmOpen(key, nonce, rx->apdu, rx->aadLen, payload, rx->payloadLen)) {
+		/* Undo: encrypting the plain payload with the tag T restores
+		 * the received payload and tag U (CCM* is an involution). */
+		aes_ccmEncTran(SS_MIC_LEN, key, nonce, payload, rx->payloadLen, rx->apdu,
+			       rx->aadLen, rx->mic);
+		return APS_TRY_MIC;
 	}
-	/* Undo: encrypting the plain payload with the tag T restores the
-	 * received payload and the received tag U (CCM* is an involution). */
-	aes_ccmEncTran(SS_MIC_LEN, key, nonce, payload, payloadLen, apdu, aadLen, mic);
-	return APS_TRY_MIC;
-}
-
-/* Results of a verified frame: payload length, auxiliary header length and
- * the key used. */
-static bool apsAccept(ss_apsSecInfo_t *info, const u8 *srcExt, u8 keyId, bool unique, u8 *len,
-		      u16 payloadLen, u8 *auxLen, u8 al)
-{
-	*len = (u8)payloadLen;
-	*auxLen = al;
-	memcpy(info->srcExt, srcExt, EXT_ADDR_LEN);
-	info->keyId = keyId;
+	*rx->len = rx->payloadLen;
+	*rx->auxLen = rx->al;
+	memcpy(info->srcExt, rx->srcExt, EXT_ADDR_LEN);
+	info->keyId = rx->keyId;
 	info->uniqueKey = unique;
 	info->pendingKey = FALSE;
+	return APS_TRY_OK;
+}
+
+#if !ZB_COORDINATOR_ROLE
+/* A public key that verifies becomes the TC link key or the distributed one. */
+static bool apsAdopt(const apsRx_t *rx, const u8 *key, u8 flag)
+{
+	if (apsTry(rx, key, FALSE, 0) != APS_TRY_OK) {
+		return FALSE;
+	}
+	if (flag == SS_GLB_LK_TC_DEFAULT) {
+		ss_ib.tcLinkKey = (u8 *)key;
+	} else {
+		ss_ib.distributeLinkKey = (u8 *)key;
+	}
+	SSIB_GLK_FLAG_SET(flag);
 	return TRUE;
 }
+#endif
 
 bool ss_apsUnsecure(u8 *apdu, u8 hdrLen, u8 *len, u16 srcShort, u8 *auxLen, ss_apsSecInfo_t *info)
 {
 	u8 total = *len;
 	u8 *aux = apdu + hdrLen;
 	u8 sc;
-	u8 keyId;
-	u8 al;
-	u8 aadLen;
-	u32 counter;
-	addrExt_t srcExt;
+	apsRx_t rx;
 	u16 idx;
-	u16 payloadLen;
-	u8 *payload;
-	u8 *mic;
-	u8 sc5;
 	u8 r;
 	ss_dev_pair_set_t pair;
 	bool havePair;
@@ -458,34 +461,37 @@ bool ss_apsUnsecure(u8 *apdu, u8 hdrLen, u8 *len, u16 srcShort, u8 *auxLen, ss_a
 		return FALSE;
 	}
 	sc = aux[0];
-	keyId = (u8)((sc >> SS_SC_KEYID_SHIFT) & SS_SC_KEYID_MASK);
-	if (keyId == SS_SECUR_NWK_KEY) {
+	rx.keyId = (u8)((sc >> SS_SC_KEYID_SHIFT) & SS_SC_KEYID_MASK);
+	if (rx.keyId == SS_SECUR_NWK_KEY) {
 		return FALSE;
 	}
-	al = SS_APS_AUX_LEN(keyId, (sc & SS_SC_EXT) != 0);
-	if (total < (u8)(hdrLen + al + SS_MIC_LEN)) {
+	rx.al = SS_APS_AUX_LEN(rx.keyId, (sc & SS_SC_EXT) != 0);
+	if (total < (u8)(hdrLen + rx.al + SS_MIC_LEN)) {
 		return FALSE;
 	}
-	counter = zbi_get32(aux + 1);
-	if (counter == SS_FRAMECOUNT_MAX) {
+	rx.counter = zbi_get32(aux + 1);
+	if (rx.counter == SS_FRAMECOUNT_MAX) {
 		return FALSE;
 	}
 	if ((sc & SS_SC_EXT) != 0) {
-		memcpy(srcExt, aux + 5, EXT_ADDR_LEN);
-	} else if (tl_zbExtAddrByShortAddr(srcShort, srcExt, &idx) != 0) {
+		memcpy(rx.srcExt, aux + 5, EXT_ADDR_LEN);
+	} else if (tl_zbExtAddrByShortAddr(srcShort, rx.srcExt, &idx) != 0) {
 		/* Without the address in the frame the nonce cannot be built. */
 		return FALSE;
 	}
 
-	aadLen = (u8)(hdrLen + al);
-	payload = apdu + aadLen;
-	mic = apdu + total - SS_MIC_LEN;
-	payloadLen = (u16)(total - aadLen - SS_MIC_LEN);
-	sc5 = (u8)(sc | SS_LEVEL);
-	aux[0] = sc5;
+	rx.apdu = apdu;
+	rx.info = info;
+	rx.len = len;
+	rx.auxLen = auxLen;
+	rx.aadLen = (u8)(hdrLen + rx.al);
+	rx.mic = apdu + total - SS_MIC_LEN;
+	rx.payloadLen = (u8)(total - rx.aadLen - SS_MIC_LEN);
+	rx.sc = (u8)(sc | SS_LEVEL);
+	aux[0] = rx.sc;
 
 	/* Stored pair, by the preference of ss.md 4.2. */
-	havePair = (ss_devKeyPairFind(srcExt, &pair) == NV_SUCC);
+	havePair = (ss_devKeyPairFind(rx.srcExt, &pair) == NV_SUCC);
 
 #if ZB_COORDINATOR_ROLE
 	/* A unique TC link key admits only devices with a unique pair. */
@@ -496,17 +502,14 @@ bool ss_apsUnsecure(u8 *apdu, u8 hdrLen, u8 *len, u16 srcShort, u8 *auxLen, ss_a
 	}
 #else
 	/* Key under negotiation first, then the stored pair. */
-	pend = ss_pendingKey(srcExt);
+	pend = ss_pendingKey(rx.srcExt);
 	if (pend != NULL) {
-		r = apsTry(pend->linkKey, keyId, TRUE, pend->incomingFrameCounter, counter, srcExt,
-			   sc5, apdu, aadLen, payload, (u8)payloadLen, mic);
+		r = apsTry(&rx, pend->linkKey, TRUE, pend->incomingFrameCounter);
 		if (r == APS_TRY_COUNTER) {
-			g_sysDiags.apsFCFailure++;
-			return FALSE;
+			goto replayed;
 		}
 		if (r == APS_TRY_OK) {
-			pend->incomingFrameCounter = counter + 1;
-			apsAccept(info, srcExt, keyId, TRUE, len, payloadLen, auxLen, al);
+			pend->incomingFrameCounter = rx.counter + 1;
 			info->pendingKey = TRUE;
 			return TRUE;
 		}
@@ -515,23 +518,20 @@ bool ss_apsUnsecure(u8 *apdu, u8 hdrLen, u8 *len, u16 srcShort, u8 *auxLen, ss_a
 
 	if (havePair) {
 		uniq = pair.apsLinkKeyType == SS_UNIQUE_LINK_KEY;
-		r = apsTry(pair.linkKey, keyId, uniq, pair.incomingFrameCounter, counter, srcExt,
-			   sc5, apdu, aadLen, payload, (u8)payloadLen, mic);
+		r = apsTry(&rx, pair.linkKey, uniq, pair.incomingFrameCounter);
 		if (r == APS_TRY_COUNTER) {
-			g_sysDiags.apsFCFailure++;
-			return FALSE;
+			goto replayed;
 		}
 		if (r == APS_TRY_OK) {
 			if (uniq) {
-				ss_pairCounterSet(srcExt, counter + 1);
+				ss_pairCounterSet(rx.srcExt, rx.counter + 1);
 			}
-			return apsAccept(info, srcExt, keyId, uniq, len, payloadLen, auxLen, al);
+			return TRUE;
 		}
 		/* A verified key of this pair is the only one for the source:
 		 * no global key is tried after it (R22 4.4.1.2 step 3). */
 		if (uniq && pair.keyAttr == SS_VERIFIED_KEY) {
-			g_sysDiags.apsDecryptFailures++;
-			return FALSE;
+			goto undecryptable;
 		}
 	}
 
@@ -542,12 +542,9 @@ bool ss_apsUnsecure(u8 *apdu, u8 hdrLen, u8 *len, u16 srcShort, u8 *auxLen, ss_a
 	if (!aps_ib.aps_authenticated && srcShort != 0x0000 && par != NULL &&
 	    par->relationship == NEIGHBOR_IS_PARENT) {
 		tl_zbExtAddrByIdx(par->addrmapIdx, parentExt);
-		if (fAddrEq(parentExt, srcExt)) {
-			r = apsTry(ss_ib.distributeLinkKey, keyId, FALSE, 0, counter, srcExt, sc5,
-				   apdu, aadLen, payload, (u8)payloadLen, mic);
-			if (r == APS_TRY_OK) {
-				return apsAccept(info, srcExt, keyId, FALSE, len, payloadLen,
-						 auxLen, al);
+		if (fAddrEq(parentExt, rx.srcExt)) {
+			if (apsTry(&rx, ss_ib.distributeLinkKey, FALSE, 0) == APS_TRY_OK) {
+				return TRUE;
 			}
 		}
 	}
@@ -558,10 +555,8 @@ bool ss_apsUnsecure(u8 *apdu, u8 hdrLen, u8 *len, u16 srcShort, u8 *auxLen, ss_a
 	if (ss_ib.tcLinkKeyType == SS_GLOBAL_LINK_KEY)
 #endif
 	{
-		r = apsTry(ss_ib.tcLinkKey, keyId, FALSE, 0, counter, srcExt, sc5, apdu, aadLen,
-			   payload, (u8)payloadLen, mic);
-		if (r == APS_TRY_OK) {
-			return apsAccept(info, srcExt, keyId, FALSE, len, payloadLen, auxLen, al);
+		if (apsTry(&rx, ss_ib.tcLinkKey, FALSE, 0) == APS_TRY_OK) {
+			return TRUE;
 		}
 	}
 
@@ -575,45 +570,26 @@ bool ss_apsUnsecure(u8 *apdu, u8 hdrLen, u8 *len, u16 srcShort, u8 *auxLen, ss_a
 		u8 mask = ss_pubLinkKeyMask();
 		bool distributed = ss_securityModeIsDistributed();
 
-		if (!distributed && (mask & LINKKEY_MASTER_KEY_EN)) {
-			r = apsTry(tcLinkKeyCentralDefault, keyId, FALSE, 0, counter, srcExt, sc5,
-				   apdu, aadLen, payload, (u8)payloadLen, mic);
-			if (r == APS_TRY_OK) {
-				ss_ib.tcLinkKey = (u8 *)tcLinkKeyCentralDefault;
-				SSIB_GLK_FLAG_SET(SS_GLB_LK_TC_DEFAULT);
-				return apsAccept(info, srcExt, keyId, FALSE, len, payloadLen,
-						 auxLen, al);
-			}
+		if (!distributed && (mask & LINKKEY_MASTER_KEY_EN) &&
+		    apsAdopt(&rx, tcLinkKeyCentralDefault, SS_GLB_LK_TC_DEFAULT)) {
+			return TRUE;
 		}
 		/* The mode of the network is learnt from this very key: behind
 		 * a parent that is not the coordinator it may be distributed. */
-		if (distributed || srcShort != 0x0000) {
-			if (mask & LINKKEY_MASTER_KEY_EN) {
-				r = apsTry(linkKeyDistributedMaster, keyId, FALSE, 0, counter,
-					   srcExt, sc5, apdu, aadLen, payload, (u8)payloadLen, mic);
-				if (r == APS_TRY_OK) {
-					ss_ib.distributeLinkKey = (u8 *)linkKeyDistributedMaster;
-					SSIB_GLK_FLAG_SET(SS_GLB_LK_MASTER);
-					return apsAccept(info, srcExt, keyId, FALSE, len,
-							 payloadLen, auxLen, al);
-				}
-			}
-			if (mask & LINKKEY_CERTIFICATION_KEY_EN) {
-				r = apsTry(linkKeyDistributedCertification, keyId, FALSE, 0,
-					   counter, srcExt, sc5, apdu, aadLen, payload,
-					   (u8)payloadLen, mic);
-				if (r == APS_TRY_OK) {
-					ss_ib.distributeLinkKey =
-						(u8 *)linkKeyDistributedCertification;
-					SSIB_GLK_FLAG_SET(SS_GLB_LK_CERTIFICATION);
-					return apsAccept(info, srcExt, keyId, FALSE, len,
-							 payloadLen, auxLen, al);
-				}
-			}
+		if ((distributed || srcShort != 0x0000) &&
+		    (((mask & LINKKEY_MASTER_KEY_EN) &&
+		      apsAdopt(&rx, linkKeyDistributedMaster, SS_GLB_LK_MASTER)) ||
+		     ((mask & LINKKEY_CERTIFICATION_KEY_EN) &&
+		      apsAdopt(&rx, linkKeyDistributedCertification, SS_GLB_LK_CERTIFICATION)))) {
+			return TRUE;
 		}
 	}
 #endif
 
+undecryptable:
 	g_sysDiags.apsDecryptFailures++;
+	return FALSE;
+replayed:
+	g_sysDiags.apsFCFailure++;
 	return FALSE;
 }

@@ -8,6 +8,7 @@
 u16 TL_ZB_NWK_ADDR_MAP_SIZE;
 aps_pib_attributes_t aps_ib;
 nwk_ctx_t g_zbNwkCtx;
+tl_zb_addr_map_t g_nwkAddrMap;
 const u8 tcLinkKeyCentralDefault[16];
 zdo_appIndCb_t *zdoAppIndCbLst;
 

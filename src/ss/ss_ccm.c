@@ -13,11 +13,9 @@
 #define CCM_NONCE_LEN 13   /* 15 - L */
 #define CCM_FLAGS_CTR 0x01 /* Reserved 0, Adata 0, M 0, L-1 = 1 */
 
-/* Octets of the input transformation that fit one block. */
 typedef struct {
 	u8 *key;
-	u8 x[CCM_BLOCK];   /* CBC-MAC value X_i */
-	u8 blk[CCM_BLOCK]; /* block being filled */
+	u8 x[CCM_BLOCK]; /* CBC-MAC value, the next block already mixed in */
 	u8 fill;
 } ccm_mac_t;
 
@@ -27,32 +25,25 @@ static bool ccmMicValid(u8 M)
 	return M == 0 || (M >= 4 && M <= 16 && (M & 1) == 0);
 }
 
-/* X = E(key, X ^ blk), blk complete. */
-static void ccmMacBlock(ccm_mac_t *s)
-{
-	u8 t[CCM_BLOCK];
-	u8 i;
-
-	for (i = 0; i < CCM_BLOCK; i++) {
-		t[i] = s->x[i] ^ s->blk[i];
-	}
-	drv_aes_encrypt(s->key, t, s->x);
-	s->fill = 0;
-}
-
-static void ccmMacPut(ccm_mac_t *s, u8 v)
-{
-	s->blk[s->fill++] = v;
-	if (s->fill == CCM_BLOCK) {
-		ccmMacBlock(s);
-	}
-}
-
-/* Zero-pads the current block, if it is partly filled (A.2.1 steps 3, 4). */
+/* Closes a block, zero-padded if it is partly filled (A.2.1 steps 3, 4). */
 static void ccmMacPad(ccm_mac_t *s)
 {
-	while (s->fill != 0) {
-		ccmMacPut(s, 0);
+	u8 t[CCM_BLOCK];
+
+	if (s->fill != 0) {
+		drv_aes_encrypt(s->key, s->x, t);
+		memcpy(s->x, t, CCM_BLOCK);
+		s->fill = 0;
+	}
+}
+
+static void ccmMacFeed(ccm_mac_t *s, const u8 *p, u16 n)
+{
+	while (n-- != 0) {
+		s->x[s->fill++] ^= *p++;
+		if (s->fill == CCM_BLOCK) {
+			ccmMacPad(s);
+		}
 	}
 }
 
@@ -61,42 +52,34 @@ static void ccmMacPad(ccm_mac_t *s)
 static void ccmMac(u8 *key, u8 M, u8 *iv, u8 *mStr, u16 mStrLen, u8 *aStr, u8 aStrLen, u8 *mac)
 {
 	ccm_mac_t s;
-	u8 i;
-	u16 j;
+	u8 b[2];
 
 	s.key = key;
-	for (i = 0; i < CCM_BLOCK; i++) {
-		s.x[i] = 0;
-	}
 	s.fill = 0;
+	memset(s.x, 0, CCM_BLOCK);
 
 	/* B0 = Flags || N || l(m), two octets for l(m). */
-	ccmMacPut(&s, (u8)((aStrLen ? 0x40 : 0) | ((M ? (M - 2) / 2 : 0) << 3) | (2 - 1)));
-	for (i = 0; i < CCM_NONCE_LEN; i++) {
-		ccmMacPut(&s, iv[i]);
-	}
-	ccmMacPut(&s, (u8)(mStrLen >> 8));
-	ccmMacPut(&s, (u8)mStrLen);
+	b[0] = (u8)((aStrLen ? 0x40 : 0) | ((M ? (M - 2) / 2 : 0) << 3) | (2 - 1));
+	ccmMacFeed(&s, b, 1);
+	ccmMacFeed(&s, iv, CCM_NONCE_LEN);
+	b[0] = (u8)(mStrLen >> 8);
+	b[1] = (u8)mStrLen;
+	ccmMacFeed(&s, b, 2);
 
 	/* AddAuthData: L(a) = two octets, then a, padded. */
 	if (aStrLen != 0) {
-		ccmMacPut(&s, 0);
-		ccmMacPut(&s, aStrLen);
-		for (i = 0; i < aStrLen; i++) {
-			ccmMacPut(&s, aStr[i]);
-		}
+		b[0] = 0;
+		b[1] = aStrLen;
+		ccmMacFeed(&s, b, 2);
+		ccmMacFeed(&s, aStr, aStrLen);
 		ccmMacPad(&s);
 	}
 
 	/* PlaintextData: m, padded. */
-	for (j = 0; j < mStrLen; j++) {
-		ccmMacPut(&s, mStr[j]);
-	}
+	ccmMacFeed(&s, mStr, mStrLen);
 	ccmMacPad(&s);
 
-	for (i = 0; i < CCM_BLOCK; i++) {
-		mac[i] = s.x[i];
-	}
+	memcpy(mac, s.x, CCM_BLOCK);
 }
 
 /* Encryption transformation (A.2.3) on mStr in place, with the tag. The same
@@ -106,48 +89,42 @@ static void ccmCtr(u8 *key, u8 M, u8 *iv, u8 *mStr, u16 mStrLen, u8 *tag)
 {
 	u8 a[CCM_BLOCK];
 	u8 s[CCM_BLOCK];
-	u8 i;
-	u16 ctr;
-	u16 pos;
+	u8 *p = tag;
+	u16 left = M;
+	u16 ctr = 0;
 	u8 j;
 
 	a[0] = CCM_FLAGS_CTR;
-	for (i = 0; i < CCM_NONCE_LEN; i++) {
-		a[1 + i] = iv[i];
-	}
+	memcpy(a + 1, iv, CCM_NONCE_LEN);
 
-	/* S0 masks the tag. */
-	a[14] = 0;
-	a[15] = 0;
-	drv_aes_encrypt(key, a, s);
-	for (i = 0; i < M; i++) {
-		tag[i] ^= s[i];
-	}
-
-	/* Ai for i = 1, 2, ... masks the message. */
-	pos = 0;
-	for (ctr = 1; pos < mStrLen; ctr++) {
+	/* S0 masks the tag, S1, S2, ... the message. */
+	for (;;) {
 		a[14] = (u8)(ctr >> 8);
 		a[15] = (u8)ctr;
 		drv_aes_encrypt(key, a, s);
-		for (j = 0; j < CCM_BLOCK && pos < mStrLen; j++, pos++) {
-			mStr[pos] ^= s[j];
+		for (j = 0; j < CCM_BLOCK && left != 0; j++, left--) {
+			*p++ ^= s[j];
 		}
+		if (ctr == 0) {
+			p = mStr;
+			left = mStrLen;
+		}
+		if (left == 0) {
+			break;
+		}
+		ctr++;
 	}
 }
 
 u8 aes_ccmAuthTran(u8 M, u8 *key, u8 *iv, u8 *mStr, u16 mStrLen, u8 *aStr, u8 aStrLen, u8 *result)
 {
 	u8 mac[CCM_BLOCK];
-	u8 i;
 
 	if (!ccmMicValid(M)) {
 		return 0xFF;
 	}
 	ccmMac(key, M, iv, mStr, mStrLen, aStr, aStrLen, mac);
-	for (i = 0; i < M; i++) {
-		result[i] = mac[i];
-	}
+	memcpy(result, mac, M);
 	return 0;
 }
 
@@ -163,11 +140,7 @@ u8 aes_ccmEncTran(u8 M, u8 *key, u8 *iv, u8 *mStr, u16 mStrLen, u8 *aStr, u8 aSt
 
 u8 aes_ccmDecTran(u8 micLen, u8 *key, u8 *iv, u8 *mStr, u16 mStrLen, u8 *aStr, u8 aStrLen, u8 *mic)
 {
-	if (!ccmMicValid(micLen)) {
-		return 0xFF;
-	}
-	ccmCtr(key, micLen, iv, mStr, mStrLen, mic);
-	return 0;
+	return aes_ccmEncTran(micLen, key, iv, mStr, mStrLen, aStr, aStrLen, mic);
 }
 
 u8 aes_ccmDecAuthTran(u8 micLen, u8 *key, u8 *iv, u8 *mStr, u16 mStrLen, u8 *aStr, u8 aStrLen,
@@ -208,31 +181,21 @@ void ss_mmoHash(u8 *data, u8 len, u8 *result)
 	 * of the message in bits as a 16-bit integer. len <= 255 gives one
 	 * or two tail blocks. */
 	u8 tail[2 * CCM_BLOCK];
-	u8 full;
-	u8 rem;
+	u8 rem = len;
 	u8 total;
-	u8 i;
-	u16 bits;
+	u16 bits = (u16)((u16)len << 3);
 
-	for (i = 0; i < CCM_BLOCK; i++) {
-		result[i] = 0;
+	memset(result, 0, CCM_BLOCK);
+	while (rem >= CCM_BLOCK) {
+		mmoBlock(result, data);
+		data += CCM_BLOCK;
+		rem -= CCM_BLOCK;
 	}
 
-	full = (u8)(len / CCM_BLOCK);
-	for (i = 0; i < full; i++) {
-		mmoBlock(result, data + i * CCM_BLOCK);
-	}
-
-	rem = (u8)(len - full * CCM_BLOCK);
 	total = (rem <= 13) ? CCM_BLOCK : 2 * CCM_BLOCK;
-	for (i = 0; i < rem; i++) {
-		tail[i] = data[full * CCM_BLOCK + i];
-	}
+	memset(tail, 0, sizeof(tail));
+	memcpy(tail, data, rem);
 	tail[rem] = 0x80;
-	for (i = (u8)(rem + 1); i < total - 2; i++) {
-		tail[i] = 0;
-	}
-	bits = (u16)len << 3;
 	tail[total - 2] = (u8)(bits >> 8);
 	tail[total - 1] = (u8)bits;
 
@@ -244,27 +207,23 @@ void ss_mmoHash(u8 *data, u8 len, u8 *result)
 
 void ss_keyedHash(const u8 *key, u8 input, u8 *out)
 {
-	/* HMAC (FIPS 198) with block size 16: ipad 0x36, opad 0x5C. The key
-	 * is copied first, so out may overlap key. */
-	u8 k[CCM_BLOCK];
-	u8 buf[CCM_BLOCK + 1];
-	u8 outer[2 * CCM_BLOCK];
-	u8 inner[CCM_BLOCK];
+	/* HMAC (FIPS 198) with block size 16: ipad 0x36, opad 0x5C. out is
+	 * written last, so it may overlap key. */
+	u8 buf[2 * CCM_BLOCK];
 	u8 i;
 
 	for (i = 0; i < CCM_BLOCK; i++) {
-		k[i] = key[i];
-	}
-
-	for (i = 0; i < CCM_BLOCK; i++) {
-		buf[i] = k[i] ^ 0x36;
+		buf[i] = key[i] ^ 0x36;
 	}
 	buf[CCM_BLOCK] = input;
-	ss_mmoHash(buf, CCM_BLOCK + 1, inner);
+	{
+		u8 inner[CCM_BLOCK];
 
-	for (i = 0; i < CCM_BLOCK; i++) {
-		outer[i] = k[i] ^ 0x5C;
-		outer[CCM_BLOCK + i] = inner[i];
+		ss_mmoHash(buf, CCM_BLOCK + 1, inner);
+		memcpy(buf + CCM_BLOCK, inner, CCM_BLOCK);
 	}
-	ss_mmoHash(outer, 2 * CCM_BLOCK, out);
+	for (i = 0; i < CCM_BLOCK; i++) {
+		buf[i] ^= 0x36 ^ 0x5C;
+	}
+	ss_mmoHash(buf, 2 * CCM_BLOCK, out);
 }

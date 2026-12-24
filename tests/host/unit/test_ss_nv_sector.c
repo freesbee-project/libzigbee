@@ -12,6 +12,7 @@ u16 TL_ZB_NWK_ADDR_MAP_SIZE = 8;
 aps_pib_attributes_t aps_ib;
 nwk_ctx_t g_zbNwkCtx;
 ss_info_base_t ss_ib;
+tl_zb_addr_map_t g_nwkAddrMap;
 const u8 tcLinkKeyCentralDefault[16];
 
 static ss_dev_pair_set_t recs[MODULE_SECTOR_NUM];
