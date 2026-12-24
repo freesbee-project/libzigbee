@@ -137,9 +137,14 @@ void zdo_parentFailure(void)
 	if (threshold == 0 || parentFails < threshold || !bdb_isIdle() || mask == 0) {
 		return;
 	}
+	/* When the join cannot start, polling goes on and the next failure
+	 * tries again. */
+	if (zdo_nwkDirectJoinStart(mask, zdo_cfg_attributes.config_nwk_scan_duration) !=
+	    ZDO_SUCCESS) {
+		return;
+	}
 	zdo_pollStop();
 	parentFails = 0;
-	(void)zdo_nwkDirectJoinStart(mask, zdo_cfg_attributes.config_nwk_scan_duration);
 #endif
 }
 
