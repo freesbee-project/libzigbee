@@ -13,6 +13,7 @@
 #include "zdo_int.h"
 #include "ev.h"
 #include "ev_timer.h"
+#include "dGP_stub.h"
 
 /* ASDU lengths, TSN included (zdo.md 5.3, 6.12). */
 #define DEV_ANNCE_LEN            12u
@@ -132,6 +133,9 @@ static u8 channelCount(u32 mask)
 /* ---- Device_annce (zdo.md 6.13) ------------------------------------------ */
 
 #if ZB_ROUTER_ROLE
+/* Set by the open Green Power code (gp.c). */
+extern gpDeviceAnnounceCheckCb_t g_gpDeviceAnnounceCheckCb;
+
 /* A reception of an announce, accepted: address map, routes, many-to-one.
  * The application is told last. */
 void zdo_deviceAnnounceIndicate(void *buf)
@@ -151,6 +155,12 @@ void zdo_deviceAnnounceIndicate(void *buf)
 	memcpy(req.ieee_addr_local, ind->asdu + 3, sizeof req.ieee_addr_local);
 	/* The conflict handling may take the buffer over. */
 	if (tl_zbNwkAddrConflictDetect(buf, req.nwk_addr_local, req.ieee_addr_local)) {
+		return;
+	}
+	/* Green Power claims the announcements of its aliases (zdo.md 6.13). */
+	if (g_gpDeviceAnnounceCheckCb != NULL &&
+	    g_gpDeviceAnnounceCheckCb(req.nwk_addr_local, req.ieee_addr_local)) {
+		zb_buf_free(b);
 		return;
 	}
 
