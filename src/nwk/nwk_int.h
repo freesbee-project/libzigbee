@@ -325,6 +325,8 @@ void nwk_localConflict(void);
 extern void *nwk_load(void *d, const void *s,
 		      __SIZE_TYPE__ n) __asm__(NWK_STR(__USER_LABEL_PREFIX__) "memcpy");
 
+/* The neighbour after e, the first one for NULL. */
+tl_zb_normal_neighbor_entry_t *nwk_nbNext(const tl_zb_normal_neighbor_entry_t *e);
 void nwk_timerStop(ev_timer_event_t *t);
 void nwk_timerStart(ev_timer_event_t *t, ev_timer_callback_t cb, u32 ms);
 #endif /* NWK_INT_H */

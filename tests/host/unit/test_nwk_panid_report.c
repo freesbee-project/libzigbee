@@ -7,6 +7,9 @@
 #include "test.h"
 #include "fake_timer.h"
 
+/* nwk_util.c walks it. */
+tl_zb_neighbor_entry_t g_zb_neighborTbl;
+
 zb_info_t g_zbInfo;
 const addrExt_t g_zero_addr;
 zdo_appIndCb_t *zdoAppIndCbLst;

@@ -88,7 +88,7 @@ static u16 pickRouterNeighbour(u16 avoid1, u16 avoid2)
 {
 	tl_zb_normal_neighbor_entry_t *n;
 
-	for (n = g_zb_neighborTbl.activeHead; n; n = n->activeNext) {
+	for (n = nwk_nbNext(NULL); n; n = nwk_nbNext(n)) {
 		u16 a = nwk_nbShort(n);
 
 		if (n->deviceType == NWK_DEVICE_TYPE_ED || n->relationship == NEIGHBOR_IS_CHILD) {

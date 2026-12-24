@@ -6,6 +6,9 @@
 #include "nwk_int.h"
 #include "test.h"
 
+/* nwk_util.c walks it. */
+tl_zb_neighbor_entry_t g_zb_neighborTbl;
+
 bool NWK_HEADER_SRC_IEEE_INCLUDE = TRUE;
 zb_info_t g_zbInfo;
 nwk_ctx_t g_zbNwkCtx;

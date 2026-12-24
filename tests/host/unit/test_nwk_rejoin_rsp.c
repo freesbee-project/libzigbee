@@ -5,6 +5,9 @@
 #include "../../../src/nwk/nwk_join.c"
 #include "test.h"
 
+/* nwk_util.c walks it. */
+tl_zb_neighbor_entry_t g_zb_neighborTbl;
+
 u8 NWK_NEIGHBORTBL_ADD_LQITHRESHOLD;
 bool PRE_PARENT_FIRST_WHEN_REJOIN;
 tl_zb_mac_ctx_t g_zbMacCtx;

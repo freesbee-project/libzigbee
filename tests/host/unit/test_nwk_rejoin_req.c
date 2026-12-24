@@ -6,6 +6,9 @@
 #include "nwk_int.h"
 #include "test.h"
 
+/* nwk_util.c walks it. */
+tl_zb_neighbor_entry_t g_zb_neighborTbl;
+
 u32 NWK_UNAUTH_CHILD_TABLE_LIFE_TIME = 5000;
 ss_info_base_t ss_ib;
 zb_info_t g_zbInfo;

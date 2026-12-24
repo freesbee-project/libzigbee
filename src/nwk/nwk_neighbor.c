@@ -75,7 +75,7 @@ static void nbRecount(void)
 	u8 used = 0;
 	u8 children = 0;
 
-	for (e = g_zb_neighborTbl.activeHead; e; e = e->activeNext) {
+	for (e = nwk_nbNext(NULL); e; e = nwk_nbNext(e)) {
 		used++;
 		if (nbEDChild(e)) {
 			children++;
@@ -117,7 +117,7 @@ static tl_zb_normal_neighbor_entry_t *nbFindAddrIdx(u16 idx)
 {
 	tl_zb_normal_neighbor_entry_t *e;
 
-	for (e = g_zb_neighborTbl.activeHead; e; e = e->activeNext) {
+	for (e = nwk_nbNext(NULL); e; e = nwk_nbNext(e)) {
 		if (e->addrmapIdx == idx) {
 			return e;
 		}
@@ -134,7 +134,7 @@ static tl_zb_normal_neighbor_entry_t *nbFindExt(const u8 *ext)
 	if (ZB_IS_64BIT_ADDR_ZERO(ext)) {
 		return NULL;
 	}
-	for (e = g_zb_neighborTbl.activeHead; e; e = e->activeNext) {
+	for (e = nwk_nbNext(NULL); e; e = nwk_nbNext(e)) {
 		nwk_nbExt(e, a);
 		if (ZB_64BIT_ADDR_CMP(a, ext)) {
 			return e;
@@ -151,7 +151,7 @@ static tl_zb_normal_neighbor_entry_t *nbFindShort(u16 shortAddr)
 	if (ZB_NWK_IS_ADDRESS_BROADCAST(shortAddr)) {
 		return NULL;
 	}
-	for (e = g_zb_neighborTbl.activeHead; e; e = e->activeNext) {
+	for (e = nwk_nbNext(NULL); e; e = nwk_nbNext(e)) {
 		if (nwk_nbShort(e) == shortAddr) {
 			return e;
 		}
@@ -170,7 +170,7 @@ static tl_zb_normal_neighbor_entry_t *nbVictim(bool allowKnownCost)
 	u8 rank = 0;
 	u8 bestRank = 0;
 
-	for (e = g_zb_neighborTbl.activeHead; e; e = e->activeNext) {
+	for (e = nwk_nbNext(NULL); e; e = nwk_nbNext(e)) {
 		if (nbKeepRel(e->relationship)) {
 			continue;
 		}
@@ -322,7 +322,7 @@ tl_zb_normal_neighbor_entry_t *tl_zbNeighborTableSearchForParent(void)
 {
 	tl_zb_normal_neighbor_entry_t *e;
 
-	for (e = g_zb_neighborTbl.activeHead; e; e = e->activeNext) {
+	for (e = nwk_nbNext(NULL); e; e = nwk_nbNext(e)) {
 		if (e->relationship == NEIGHBOR_IS_PARENT) {
 			return e;
 		}
@@ -339,13 +339,13 @@ u16 tl_zbNeighborParentShortAddrGet(void)
 
 tl_zb_normal_neighbor_entry_t *tl_zbNeighborEntryGetFromIdx(u8 idx)
 {
-	tl_zb_normal_neighbor_entry_t *e = g_zb_neighborTbl.activeHead;
+	tl_zb_normal_neighbor_entry_t *e = nwk_nbNext(NULL);
 
 	if (idx >= g_zb_neighborTbl.normalNeighborNum) {
 		return NULL;
 	}
 	while (idx > 0 && e) {
-		e = e->activeNext;
+		e = nwk_nbNext(e);
 		idx--;
 	}
 	return e;
@@ -367,7 +367,7 @@ u8 tl_neighborFrameCntReset(void)
 #ifdef ZB_SECURITY
 	tl_zb_normal_neighbor_entry_t *e;
 
-	for (e = g_zb_neighborTbl.activeHead; e; e = e->activeNext) {
+	for (e = nwk_nbNext(NULL); e; e = nwk_nbNext(e)) {
 		e->incomingFrameCnt = 0;
 	}
 #endif
@@ -384,7 +384,7 @@ u8 tl_zbNeighborTableRouterValidNumGet(void)
 	tl_zb_normal_neighbor_entry_t *e;
 	u8 n = 0;
 
-	for (e = g_zb_neighborTbl.activeHead; e; e = e->activeNext) {
+	for (e = nwk_nbNext(NULL); e; e = nwk_nbNext(e)) {
 		if (e->deviceType != NWK_DEVICE_TYPE_ED && e->lqi != 0) {
 			n++;
 		}
@@ -399,10 +399,10 @@ u8 tl_zbNeighborTableChildEDNumGet(void)
 
 void tl_allChildNodesRemove(void)
 {
-	tl_zb_normal_neighbor_entry_t *e = g_zb_neighborTbl.activeHead;
+	tl_zb_normal_neighbor_entry_t *e = nwk_nbNext(NULL);
 
 	while (e) {
-		tl_zb_normal_neighbor_entry_t *next = e->activeNext;
+		tl_zb_normal_neighbor_entry_t *next = nwk_nbNext(e);
 
 		if (nbEDChild(e)) {
 			nwk_neighborPurge(e);
@@ -424,8 +424,7 @@ void tl_childNodesListGet(u8 startIdx, nwk_childTableInfo_t *t)
 	t->info.status = 0;
 	t->info.totalChildNodesNum = g_zb_neighborTbl.childrenNum;
 	t->info.startIdx = startIdx;
-	for (e = g_zb_neighborTbl.activeHead; e && count < ZBHCI_CHILD_LIST_NUM_MAX;
-	     e = e->activeNext) {
+	for (e = nwk_nbNext(NULL); e && count < ZBHCI_CHILD_LIST_NUM_MAX; e = nwk_nbNext(e)) {
 		if (!nbEDChild(e)) {
 			continue;
 		}
@@ -448,7 +447,7 @@ tl_zb_normal_neighbor_entry_t *nwk_childGet(u16 shortAddr)
 {
 	tl_zb_normal_neighbor_entry_t *e;
 
-	for (e = g_zb_neighborTbl.activeHead; e; e = e->activeNext) {
+	for (e = nwk_nbNext(NULL); e; e = nwk_nbNext(e)) {
 		if (nbChildRel(e->relationship) && nwk_nbShort(e) == shortAddr) {
 			return e;
 		}

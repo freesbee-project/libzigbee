@@ -4,6 +4,13 @@
 #include "zb_buffer.h"
 #include "nwk_int.h"
 
+/* Here and not beside the table: a call costs less than reading the unaligned
+ * pointer at every step of a walk. */
+tl_zb_normal_neighbor_entry_t *nwk_nbNext(const tl_zb_normal_neighbor_entry_t *e)
+{
+	return e ? e->activeNext : g_zb_neighborTbl.activeHead;
+}
+
 void nwk_timerStop(ev_timer_event_t *t)
 {
 	if (ev_timer_exist(t)) {
