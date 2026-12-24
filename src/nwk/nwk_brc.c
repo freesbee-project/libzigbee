@@ -111,18 +111,18 @@ typedef struct {
 	/* NULL when the record has no work; else the header of the copies,
 	 * followed by the payload in plain (brcHdr, brcPayload). */
 	zb_buf_t *keep;
-	u8 len;
-	bool secure;       /* transmissions are secured */
-	bool relayPending; /* received frame waiting for its relay */
-	u32 relayMs;       /* jitter left */
-	u8 repeatsLeft;
-	u32 repeatMs;      /* time to the next repeat */
-	bool childPending; /* copies for sleepy children still to be made */
-	u8 childIdx;       /* next neighbour table index for those copies */
-	u8 heardNum;
 	/* Neighbours that relayed the frame: an event buffer held as long as
 	 * the record, passiveAckAddr of the SDK record points to it. */
 	u16 *heard;
+	u32 relayMs;  /* jitter left */
+	u32 repeatMs; /* time to the next repeat */
+	u8 len;
+	bool secure;       /* transmissions are secured */
+	bool relayPending; /* received frame waiting for its relay */
+	u8 repeatsLeft;
+	bool childPending; /* copies for sleepy children still to be made */
+	u8 childIdx;       /* next neighbour table index for those copies */
+	u8 heardNum;
 } _attribute_aligned_(4) brcPriv_t;
 
 #define BRC_HEARD_SIZE (TL_ZB_NEIGHBOR_TABLE_NUM * sizeof(u16))

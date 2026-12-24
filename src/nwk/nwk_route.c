@@ -33,13 +33,13 @@
  * request are those of rreq and of hdr: kept there only, every place costs RAM. */
 typedef struct {
 	ev_timer_event_t *timer;
-	nwk_hdr_t hdr; /* header of the request, as it is sent */
-	nwkCmd_routeReq_t rreq;
 	u16 sender;     /* MAC sender of the cheapest request (foreign) */
 	u8 forwardCost; /* cheapest path cost back to the originator */
 	u8 residCost;   /* cheapest reply seen */
-	u8 expiry;      /* s left */
-	u8 toSend;      /* transmissions still to make by the timer */
+	nwk_hdr_t hdr;  /* header of the request, as it is sent */
+	nwkCmd_routeReq_t rreq;
+	u8 expiry; /* s left */
+	u8 toSend; /* transmissions still to make by the timer */
 	u8 used: 1;
 	u8 own: 1;
 	u8 replied: 1;
