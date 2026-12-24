@@ -14,6 +14,7 @@
 #define ZDP_CB_NUM        4
 /* Longest payload copied for a request; the request is copied, not referenced. */
 #define ZDP_SEND_MAX      64
+#define ZDP_RSP_BIT       0x8000u /* cluster of a response */
 #define ZDP_ADDR_BCAST    0xfffd
 /* NWK_addr_rsp and IEEE_addr_rsp: TSN, status, IEEE address, NWK address. */
 #define ZDP_ADDR_RSP_MIN  12
@@ -98,13 +99,16 @@ void zdo_send_req(zdo_zdp_req_t *req)
 	if (req == NULL || req->zdu == NULL || req->zduLen == 0 || req->zduLen > ZDP_SEND_MAX) {
 		return;
 	}
-	/* The TSN on the air is the one the response is matched with. */
 	memcpy(pdu, req->zdu, req->zduLen);
-	pdu[0] = req->zdpSeqNum;
-
-	zdpCbDrop(req->zdpSeqNum);
-	if (req->zdoRspReceivedIndCb != NULL) {
-		zdpCbAdd(req->zdpSeqNum, req->zdoRspReceivedIndCb);
+	/* The TSN on the air of a request is the one the response is matched
+	 * with. A response carries that of its request in the payload, and the
+	 * open dispatcher leaves zdpSeqNum zero (R22 2.4.2.8.1). */
+	if (!(req->cluster_id & ZDP_RSP_BIT)) {
+		pdu[0] = req->zdpSeqNum;
+		zdpCbDrop(req->zdpSeqNum);
+		if (req->zdoRspReceivedIndCb != NULL) {
+			zdpCbAdd(req->zdpSeqNum, req->zdoRspReceivedIndCb);
+		}
 	}
 
 	memset(&info, 0, sizeof info);
