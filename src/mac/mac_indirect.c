@@ -59,7 +59,7 @@ static _attribute_ram_code_ bool transIs(const mac_trans_t *t, u8 mode, const u8
 }
 
 /* Removes t from the list. The caller masks interrupts. */
-static _attribute_ram_code_ void transUnlink(mac_trans_t *t)
+static void transUnlink(mac_trans_t *t)
 {
 	mac_trans_t **pp = &transHead;
 

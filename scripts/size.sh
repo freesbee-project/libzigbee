@@ -7,7 +7,8 @@
 set -eu
 
 IMAGE_LIMIT=191544 # bytes of sampleLight-new.bin
-BSS_LIMIT=26400    # bytes of .bss of its ELF
+BSS_LIMIT=26396    # bytes of .bss of its ELF
+RAMCODE_LIMIT=5808 # bytes of .ram_code, which occupies SRAM too
 
 tc=$1
 sdk=$2
@@ -21,11 +22,11 @@ cmake --build "$out/lib" -j8 --target zb_router >"$out/lib.log" 2>&1
 make -j8 -f "$root/tests/sdk_apps/Makefile" SDK="$sdk" TC32="$tc" LIBS="$out/lib" \
 	NAME=new OUT="$out/img" "$out/img/sampleLight-new.bin" >"$out/img.log" 2>&1
 
-python3 - "$tc" "$out" "$root" "$IMAGE_LIMIT" "$BSS_LIMIT" <<'EOF'
+python3 - "$tc" "$out" "$root" "$IMAGE_LIMIT" "$BSS_LIMIT" "$RAMCODE_LIMIT" <<'EOF'
 import collections, pathlib, subprocess, sys
 
 tc, out, root = sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
-image_limit, bss_limit = int(sys.argv[4]), int(sys.argv[5])
+image_limit, bss_limit, ramcode_limit = map(int, sys.argv[4:7])
 NV = 212992
 
 def run(tool, *args):
@@ -63,8 +64,10 @@ for name, size, kind, _ in linked:
 sections = run("size", "-A", elf)
 bss = sum(int(p[1]) for p in map(str.split, sections.splitlines())
           if len(p) >= 2 and p[0] == ".bss")
+ramcode = sum(int(p[1]) for p in map(str.split, sections.splitlines())
+              if len(p) >= 2 and p[0] == ".ram_code")
 
-print(f"image {image} bytes, {NV - image} below NV; .bss {bss}")
+print(f"image {image} bytes, {NV - image} below NV; .bss {bss}; .ram_code {ramcode}")
 print(run("size", elf), end="")
 print("\nmodule      flash    ram")
 for m in sorted(flash | ram, key=lambda m: -flash[m]):
@@ -76,6 +79,7 @@ for title, kinds, count in (("functions", "tT", 30), (".bss objects", "bB", 10))
                                    key=lambda s: -s[1])[:count]:
         print(f"{size:6} {owner.get((name, size), '-'):6} {name}")
 
-if image > image_limit or bss > bss_limit:
-    sys.exit(f"size.sh: over the limit (image {image_limit}, .bss {bss_limit})")
+if image > image_limit or bss > bss_limit or ramcode > ramcode_limit:
+    sys.exit(f"size.sh: over the limit (image {image_limit}, .bss {bss_limit}, "
+             f".ram_code {ramcode_limit})")
 EOF

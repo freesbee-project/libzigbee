@@ -95,7 +95,8 @@ _attribute_ram_code_ u8 tl_zbTaskQPush(u8 idx, tl_zb_task_t *task)
 	return ret;
 }
 
-_attribute_ram_code_ tl_zb_task_t *tl_zbTaskQPop(u8 idx, tl_zb_task_t *taskInfo)
+/* In flash: only the main loop takes from the queues. */
+tl_zb_task_t *tl_zbTaskQPop(u8 idx, tl_zb_task_t *taskInfo)
 {
 	taskq_ref_t q;
 	tl_zb_task_t *ret = NULL;
