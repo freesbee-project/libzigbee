@@ -21,10 +21,6 @@
 #include "security_service.h"
 #include "ev_timer.h"
 
-/* Association candidates with a link cost up to this are tried first
- * (nwk-join.md 2, [DEV]). */
-#define JOIN_COST_FIRST 3
-
 /* Phases of the running join. */
 enum {
 	JP_NONE,
@@ -216,9 +212,10 @@ static bool candUpdateOk(const tl_zb_addition_neighbor_entry_t *e, bool rejoin)
 	return TRUE;
 }
 
-/* Highest LQI among the eligible candidates; with cheap only those whose link
- * cost is at most JOIN_COST_FIRST. */
-static tl_zb_addition_neighbor_entry_t *candBest(bool rejoin, bool cheap)
+/* Highest LQI among the eligible candidates. The link cost falls as the LQI
+ * grows, so this takes a link of cost 3 or less before any dearer one
+ * (nwk-join.md 2). */
+static tl_zb_addition_neighbor_entry_t *candBest(bool rejoin)
 {
 	tl_zb_addition_neighbor_entry_t *best = NULL;
 	tl_zb_addition_neighbor_entry_t *e;
@@ -228,9 +225,6 @@ static tl_zb_addition_neighbor_entry_t *candBest(bool rejoin, bool cheap)
 	for (i = 0; i < n; i++) {
 		e = tl_zbAdditionNeighborEntryGetFromIdx(i);
 		if (!candEligible(e, rejoin) || !candUpdateOk(e, rejoin)) {
-			continue;
-		}
-		if (cheap && nwk_lqiCost(e->lqi) > JOIN_COST_FIRST) {
 			continue;
 		}
 		if (best == NULL || e->lqi > best->lqi) {
@@ -267,7 +261,7 @@ static tl_zb_addition_neighbor_entry_t *candPrevParent(void)
 }
 
 /* Next candidate: on rejoin the previous parent first when configured, then
- * the cheap ones, then all, each by highest LQI (nwk-join.md 2). */
+ * by highest LQI (nwk-join.md 2). */
 static tl_zb_addition_neighbor_entry_t *candPick(bool rejoin)
 {
 	tl_zb_addition_neighbor_entry_t *c;
@@ -278,11 +272,7 @@ static tl_zb_addition_neighbor_entry_t *candPick(bool rejoin)
 			return c;
 		}
 	}
-	c = candBest(rejoin, TRUE);
-	if (c == NULL) {
-		c = candBest(rejoin, FALSE);
-	}
-	return c;
+	return candBest(rejoin);
 }
 
 /* ---- scan and rejoin timers --------------------------------------------- */
