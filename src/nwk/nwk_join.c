@@ -355,6 +355,35 @@ static bool parentAdd(u16 shortAddr, u8 *ext, u8 deviceType, u8 lqi, u8 depth)
 	return FALSE;
 }
 
+/* Removes the old parent when another one, at shortAddr, takes its place.
+ * TRUE: the parent changes. */
+static bool parentReplace(tl_zb_normal_neighbor_entry_t *prev, u16 shortAddr)
+{
+	bool changed = prev == NULL || nwk_nbShort(prev) != shortAddr;
+
+	if (changed && prev != NULL) {
+		tl_zbNeighborTableDelete(prev);
+	}
+	return changed;
+}
+
+/* The device is in the network of the candidate c, under addr, behind the
+ * parent with parentExt: the values that follow, and the confirm. */
+static void joinedAt(const tl_zb_addition_neighbor_entry_t *c, const u8 *parentExt, u16 addr)
+{
+	u8 depth = (u8)(c->depth + 1);
+
+	ownShortSet(addr);
+	ownPanSet(c->panId);
+	memcpy(g_zbNIB.extPANId, c->extPanId, sizeof(extPANId_t));
+	g_zbNIB.updateId = c->nwkUpdateId;
+	g_zbNIB.depth = depth > g_zbNIB.maxDepth ? g_zbNIB.maxDepth : depth;
+	g_zbMacPib.coordShortAddress = c->shortAddr;
+	memcpy(g_zbMacPib.coordExtAddress, parentExt, sizeof(addrExt_t));
+	ZB_SET_USER_STATE(NLME_JOINING);
+	joinFinish(NWK_STATUS_SUCCESS, addr, c->logicChannel, c->extPanId);
+}
+
 /* ---- association (method 0) --------------------------------------------- */
 
 static void assocNext(void)
@@ -422,27 +451,19 @@ static void assocSucceeded(const zb_mlme_associate_conf_t *c)
 {
 	tl_zb_addition_neighbor_entry_t *ad = g_join.cand;
 	addrExt_t pext;
-	u8 depth;
 
 	memcpy(pext, c->parentAddress, sizeof(addrExt_t));
 	if (!parentAdd(ad->shortAddr, pext, ad->deviceType, ad->lqi, ad->depth)) {
 		return;
 	}
 
-	ownShortSet(c->shortAddress);
-	g_zbMacPib.coordShortAddress = ad->shortAddr;
-	memcpy(g_zbMacPib.coordExtAddress, c->parentAddress, sizeof(addrExt_t));
-	depth = (u8)(ad->depth + 1);
-	g_zbNIB.depth = depth > g_zbNIB.maxDepth ? g_zbNIB.maxDepth : depth;
-	g_zbNIB.updateId = ad->nwkUpdateId;
 #if ZB_ROUTER_ROLE
 	/* A router that joined a stack profile 1 network works as end device. */
 	if (ad->stackProfile == 1) {
 		g_zbNwkCtx.joined_pro = 1;
 	}
 #endif
-	ZB_SET_USER_STATE(NLME_JOINING);
-	joinFinish(NWK_STATUS_SUCCESS, c->shortAddress, ad->logicChannel, ad->extPanId);
+	joinedAt(ad, c->parentAddress, c->shortAddress);
 }
 
 void tl_zbMacMlmeAssociateConfirmHandler(void *arg)
@@ -497,8 +518,7 @@ static void orphanDone(u8 status, u32 unscanned)
 
 	parentShort = g_zbMacPib.coordShortAddress;
 	memcpy(parentExt, g_zbMacPib.coordExtAddress, sizeof(addrExt_t));
-	changed = prev == NULL || nwk_nbShort(prev) != parentShort;
-	if (!changed) {
+	if (prev != NULL && nwk_nbShort(prev) == parentShort) {
 		parentDepth = prev->depth;
 	}
 
@@ -508,9 +528,7 @@ static void orphanDone(u8 status, u32 unscanned)
 		memcpy(g_zbNIB.extPANId, g_join.reqExt, sizeof(extPANId_t));
 	}
 
-	if (changed && prev != NULL) {
-		tl_zbNeighborTableDelete(prev);
-	}
+	changed = parentReplace(prev, parentShort);
 	if (!parentAdd(parentShort, parentExt,
 		       parentShort == 0 ? NWK_DEVICE_TYPE_COORDINATOR : NWK_DEVICE_TYPE_ROUTER, 0,
 		       parentShort == 0 ? 0 : parentDepth)) {
@@ -595,13 +613,11 @@ static void rejoinStart(void)
 static void rejoinRspSolicited(nwk_rx_t *rx, const nwkCmd_t *cmd)
 {
 	tl_zb_addition_neighbor_entry_t *c = g_join.cand;
-	tl_zb_normal_neighbor_entry_t *prev;
 	addrExt_t parentExt;
 	addrExt_t ownExt;
 	u16 newAddr = cmd->rejoinRsp.nwkAddr;
 	u16 ref = 0;
 	bool changed;
-	u8 depth;
 
 	/* Both devices are named, the sender is the candidate asked, and the
 	 * protection is that of the request (R22 3.6.1.4.2). Anything else is
@@ -630,11 +646,7 @@ static void rejoinRspSolicited(nwk_rx_t *rx, const nwkCmd_t *cmd)
 		return;
 	}
 
-	prev = nwk_parentGet();
-	changed = prev == NULL || nwk_nbShort(prev) != c->shortAddr;
-	if (changed && prev != NULL) {
-		tl_zbNeighborTableDelete(prev);
-	}
+	changed = parentReplace(nwk_parentGet(), c->shortAddr);
 	if (!parentAdd(c->shortAddr, parentExt, c->deviceType, c->lqi, c->depth)) {
 		return;
 	}
@@ -642,17 +654,8 @@ static void rejoinRspSolicited(nwk_rx_t *rx, const nwkCmd_t *cmd)
 	/* The own address in the map, then the adopted address everywhere. */
 	memcpy(ownExt, NIB_IEEE_ADDRESS(), sizeof(addrExt_t));
 	(void)tl_zbNwkAddrMapAdd(newAddr, ownExt, &ref);
-	ownShortSet(newAddr);
-	ownPanSet(c->panId);
-	memcpy(g_zbNIB.extPANId, c->extPanId, sizeof(extPANId_t));
-	g_zbNIB.updateId = c->nwkUpdateId;
-	depth = (u8)(c->depth + 1);
-	g_zbNIB.depth = depth > g_zbNIB.maxDepth ? g_zbNIB.maxDepth : depth;
-	g_zbMacPib.coordShortAddress = c->shortAddr;
-	memcpy(g_zbMacPib.coordExtAddress, parentExt, sizeof(addrExt_t));
 	g_zbNwkCtx.parentIsChanged = changed ? 1 : 0;
-	ZB_SET_USER_STATE(NLME_JOINING);
-	joinFinish(NWK_STATUS_SUCCESS, newAddr, c->logicChannel, c->extPanId);
+	joinedAt(c, parentExt, newAddr);
 }
 
 /* Unsolicited rejoin response, from the parent while joined (nwk-join.md
