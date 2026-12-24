@@ -6,7 +6,7 @@
 # gain.
 set -eu
 
-IMAGE_LIMIT=191752 # bytes of sampleLight-new.bin
+IMAGE_LIMIT=191544 # bytes of sampleLight-new.bin
 BSS_LIMIT=26400    # bytes of .bss of its ELF
 
 tc=$1
