@@ -29,22 +29,20 @@
 #define RREQ_JITTER_SPAN_MS 127 /* jitter values 2 .. 128 */
 #define COST_UNKNOWN        0xff
 
+/* The destination, the identifier, the group flag and the originator of the
+ * request are those of rreq and of hdr: kept there only, every place costs RAM. */
 typedef struct {
 	ev_timer_event_t *timer;
 	nwk_hdr_t hdr; /* header of the request, as it is sent */
 	nwkCmd_routeReq_t rreq;
-	u16 originator;
-	u16 dst;    /* destination, group or 0xfffc for many-to-one */
-	u16 sender; /* MAC sender of the cheapest request (foreign) */
-	u8 reqId;
+	u16 sender;     /* MAC sender of the cheapest request (foreign) */
 	u8 forwardCost; /* cheapest path cost back to the originator */
 	u8 residCost;   /* cheapest reply seen */
 	u8 expiry;      /* s left */
 	u8 toSend;      /* transmissions still to make by the timer */
-	bool used;
-	bool own;
-	bool group;
-	bool replied;
+	u8 used: 1;
+	u8 own: 1;
+	u8 replied: 1;
 } _attribute_aligned_(4) rdisc_t;
 
 static rdisc_t rdisc[RDISC_NUM];
@@ -340,8 +338,8 @@ static rdisc_t *rdiscFind(bool own, u16 key, int reqId)
 	for (i = 0; i < RDISC_NUM; i++) {
 		rdisc_t *d = &rdisc[i];
 
-		if (d->used && d->own == own && (own ? d->dst : d->originator) == key &&
-		    (reqId < 0 || d->reqId == reqId)) {
+		if (d->used && d->own == own && (own ? d->rreq.dstAddr : d->hdr.srcAddr) == key &&
+		    (reqId < 0 || d->rreq.routeReqId == reqId)) {
 			return d;
 		}
 	}
@@ -408,7 +406,7 @@ static void routeValidate(nwk_routingTabEntry_t *r)
 /* Expiry of a discovery (nwk-routing.md 4.6). */
 static void rdiscExpire(rdisc_t *d)
 {
-	u16 dst = d->dst;
+	u16 dst = d->rreq.dstAddr;
 	bool own = d->own;
 	nwk_routingTabEntry_t *r = routeGet(dst);
 
@@ -475,15 +473,11 @@ static bool routeDiscoverWith(u16 dst, bool group, u8 radius)
 	}
 	r->groupIdFlag = group ? 1 : 0;
 	d->own = TRUE;
-	d->group = group;
-	d->dst = dst;
-	d->originator = NIB_NETWORK_ADDRESS();
-	d->reqId = ++rreqSeq;
 	d->expiry = RDISC_LIFE_S;
 	{
 		nwkCmd_t cmd;
 
-		rreqBuild(&cmd, &d->hdr, dst, group, 0, d->reqId, radius);
+		rreqBuild(&cmd, &d->hdr, dst, group, 0, ++rreqSeq, radius);
 		d->rreq = cmd.rreq;
 	}
 	rdiscSend(d);
@@ -554,8 +548,8 @@ static void rrepAnswer(const rdisc_t *d, u16 responder)
 	tl_zb_normal_neighbor_entry_t *e = nwk_neTblGetByShortAddr(d->sender);
 
 	if (e != NULL) {
-		rrepSend(d->sender, d->originator, responder, d->reqId, nwk_linkCost(e), d->group,
-			 0);
+		rrepSend(d->sender, d->hdr.srcAddr, responder, d->rreq.routeReqId, nwk_linkCost(e),
+			 d->rreq.options.multicast != 0, 0);
 	}
 }
 
@@ -619,10 +613,8 @@ void nwk_routeReqCmd(nwk_rx_t *rx, const nwkCmd_t *cmd)
 		if (d == NULL) {
 			goto drop;
 		}
-		d->originator = orig;
-		d->reqId = cmd->rreq.routeReqId;
-		d->dst = dst;
-		d->group = group;
+		d->hdr.srcAddr = orig;
+		d->rreq = cmd->rreq;
 		d->sender = rx->macSrc;
 		d->forwardCost = total;
 		d->expiry = RDISC_LIFE_S;
