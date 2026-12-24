@@ -11,8 +11,8 @@ set -eu
 # occupies SRAM too.
 LIMITS="
 sampleLight:router:189368:23964:5808
-sampleSwitch:ed:141500:13396:5536
-sampleContactSensor:ed:128076:13460:5536
+sampleSwitch:ed:141468:13396:5536
+sampleContactSensor:ed:128028:13460:5536
 sampleGW:coordinator:170480:28528:5840
 "
 

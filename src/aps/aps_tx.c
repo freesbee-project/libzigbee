@@ -246,6 +246,7 @@ void aps_confirm(const apsdeDataConf_t *cnf, u8 status)
 	case APS_CMD_HANDLE_DEVICE_ANNOUNCE:
 		devAnnounceConfirmed(status);
 		break;
+#if !ZB_ED_ROLE
 	case APS_CMD_HANDLE_SWITCH_KEY:
 	case APS_CMD_HANDLE_NWK_KEY:
 	case APS_CMD_HANDLE_TXKEYCMD_RELAY:
@@ -254,6 +255,7 @@ void aps_confirm(const apsdeDataConf_t *cnf, u8 status)
 					 ? ZBI_ADDR_NONE
 					 : cnf->dstAddr.addr_short);
 		break;
+#endif
 	default:
 		break;
 	}
