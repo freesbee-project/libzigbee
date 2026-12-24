@@ -36,7 +36,7 @@
 #define TX_RELAY_MAX 96
 #define TX_HDR_MAX   16
 
-#if TX_ASDU_OFS + TX_ASDU_MAX + TX_TAIL > ZB_BUF_SIZE ||                                        \
+#if TX_ASDU_OFS + TX_ASDU_MAX + TX_TAIL > ZB_BUF_SIZE ||                                           \
 	TX_CMD_OFS + TX_HDR_MAX + TX_ASDU_MAX > ZB_BUF_SIZE
 #error "APS request layout does not fit the packet buffer"
 #endif
@@ -311,35 +311,21 @@ static u8 txSend(aps_tx_cache_list_t *e)
 		aux = SS_APS_AUX_LEN(keyId, nonce);
 	}
 
-	switch (e->dstAddrMode) {
-	case APS_SHORT_GROUPADDR_NOEP:
+	if (e->dstAddrMode == APS_SHORT_GROUPADDR_NOEP) {
 		if (flags & TXF_NWK_MCAST) {
 			dst = e->dstAddr.addr_short;
 			mode = ZB_ADDR_16BIT_MULTICAST;
 		} else {
 			dst = GROUP_MESSAGE_SEND_ADDRESS;
 		}
-		break;
-	case APS_SHORT_DSTADDR_WITHEP:
-		dst = e->dstAddr.addr_short;
-		break;
-	default:
-		if (!destShort(e, &dst)) {
-			if (!interPan) {
-				return APS_STATUS_NO_SHORT_ADDRESS;
-			}
-		}
-		break;
+	} else if (!destShort(e, &dst) && !interPan) {
+		return APS_STATUS_NO_SHORT_ADDRESS;
 	}
 
-	if (secure) {
-		if (e->dstAddrMode == APS_LONG_DSTADDR_WITHEP) {
-			memcpy(ext, e->dstAddr.addr_long, sizeof(addrExt_t));
-		} else if (!shortToExt(dst, ext)) {
-			return APS_STATUS_SECURITY_FAIL;
-		}
-	} else if (interPan && e->dstAddrMode == APS_LONG_DSTADDR_WITHEP) {
+	if (e->dstAddrMode == APS_LONG_DSTADDR_WITHEP && (secure || interPan)) {
 		memcpy(ext, e->dstAddr.addr_long, sizeof(addrExt_t));
+	} else if (secure && !shortToExt(dst, ext)) {
+		return APS_STATUS_SECURITY_FAIL;
 	}
 
 	nb = zb_buf_allocate();
@@ -512,23 +498,19 @@ aps_tx_cache_list_t *apsTxDataPost(bool ackNeed, bool addrReqNeed, bool interPAN
 		pCnf->status = APS_STATUS_HANDLE_BACKING;
 		return NULL;
 	}
-	if (addrReqNeed) {
-		for (i = 0; i < APS_TX_CACHE_TABLE_SIZE; i++) {
-			const aps_tx_cache_list_t *e = &aps_txCache_tbl[i];
-
-			if (e->used && e->state == APX_TX_CACHE_STA_ADDR_REQ &&
-			    e->dstAddrMode == APS_LONG_DSTADDR_WITHEP &&
-			    memcmp(e->dstAddr.addr_long, pCnf->dstAddr.addr_long,
-				   sizeof(addrExt_t)) == 0) {
-				pCnf->status = APS_STATUS_SHORT_ADDR_REQUESTING;
-				return NULL;
-			}
-		}
-	}
 	for (i = 0; i < APS_TX_CACHE_TABLE_SIZE; i++) {
-		if (!aps_txCache_tbl[i].used) {
-			slot = &aps_txCache_tbl[i];
-			break;
+		aps_tx_cache_list_t *e = &aps_txCache_tbl[i];
+
+		if (!e->used) {
+			if (slot == NULL) {
+				slot = e;
+			}
+		} else if (addrReqNeed && e->state == APX_TX_CACHE_STA_ADDR_REQ &&
+			   e->dstAddrMode == APS_LONG_DSTADDR_WITHEP &&
+			   memcmp(e->dstAddr.addr_long, pCnf->dstAddr.addr_long,
+				  sizeof(addrExt_t)) == 0) {
+			pCnf->status = APS_STATUS_SHORT_ADDR_REQUESTING;
+			return NULL;
 		}
 	}
 	if (slot == NULL) {
