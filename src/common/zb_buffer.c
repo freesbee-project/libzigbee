@@ -26,14 +26,6 @@ static _attribute_ram_code_ bool inPool(const void *p)
 	return q != NULL && q >= poolStart() && q < end;
 }
 
-/* The buffer that contains p; p must be inside the pool. */
-static _attribute_ram_code_ zb_buf_t *ownerOf(const void *p)
-{
-	u32 off = (u32)((const u8 *)p - poolStart());
-
-	return poolAt((u8)(off / sizeof(zb_buf_t)));
-}
-
 /* Initialisation, cold start only. */
 void tl_zbBufferInit(void)
 {
@@ -99,14 +91,14 @@ _attribute_ram_code_ u8 zb_buf_free(zb_buf_t *buf)
 	u32 r;
 
 	/* A wrong pointer is reported and ignored. An interior pointer counts as wrong. */
-	if (!inPool(buf) || (u8 *)buf != (u8 *)ownerOf(buf)) {
-		ZB_EXCEPTION_POST(SYS_EXCEPTTION_ZB_BUFFER_EXCEPTION_FREE_OVERFLON);
-		return BUFFER_SUCC;
+	if (!inPool(buf) || (u32)((u8 *)buf - poolStart()) % sizeof(zb_buf_t) != 0) {
+		exc = SYS_EXCEPTTION_ZB_BUFFER_EXCEPTION_FREE_OVERFLON;
+		goto report;
 	}
 
 	/* The MAC's reserved command buffer is kept by the MAC. */
 	if ((u8 *)buf == g_zbMacCtx.txRawDataBuf) {
-		return BUFFER_SUCC;
+		goto report; /* exc is 0 */
 	}
 
 	r = drv_disable_irq();
@@ -124,6 +116,7 @@ _attribute_ram_code_ u8 zb_buf_free(zb_buf_t *buf)
 	}
 	drv_restore_irq(r);
 
+report:
 	if (exc != 0) {
 		ZB_EXCEPTION_POST(exc);
 	}
