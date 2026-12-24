@@ -58,7 +58,7 @@ static bool formationScan(zb_buf_t *buf, u8 scanType)
 /* MLME-START of a beaconless PAN on channel; also used to change the PAN ID. */
 bool nwk_macStart(zb_buf_t *buf, u16 panId, u8 channel, bool keepPib)
 {
-	zb_mac_mlme_start_req_t req;
+	zb_mac_mlme_start_req_t req __attribute__((aligned(4)));
 
 	memset(&req, 0, sizeof(req));
 	req.panId = panId;
@@ -146,12 +146,12 @@ static u8 channelChoose(void)
 void tl_zbNwkNlmeNetworkFormationRequestHandler(void *arg)
 {
 	zb_buf_t *buf = (zb_buf_t *)arg;
-	nlme_nwkFormation_req_t req;
+	nlme_nwkFormation_req_t req __attribute__((aligned(4)));
 	u32 channels;
 	u16 addr;
 	u8 status = NWK_STATUS_SUCCESS;
 
-	memcpy(&req, buf->buf, sizeof(req));
+	nwk_load(&req, buf->buf, sizeof(req));
 	channels = req.scanChannels & NWK_CHANNEL_MASK;
 	addr = req.distributedNetwork ? req.distributedNwkAddr : 0x0000;
 
@@ -269,11 +269,11 @@ void tl_zbNwkNlmeStartRouterRequestHandler(void *arg)
 
 void nwk_formationStartCnf(zb_buf_t *buf)
 {
-	mac_mlme_startCnf_t cnf;
+	mac_mlme_startCnf_t cnf __attribute__((aligned(4)));
 	bool formation = (g_zbNwkCtx.state == NLME_STATE_FORMATION);
 	u16 ref = 0;
 
-	memcpy(&cnf, buf->buf, sizeof(cnf));
+	nwk_load(&cnf, buf->buf, sizeof(cnf));
 	g_zbNwkCtx.state = NLME_STATE_IDLE;
 
 	if (cnf.status == MAC_SUCCESS) {

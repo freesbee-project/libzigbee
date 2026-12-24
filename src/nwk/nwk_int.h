@@ -316,6 +316,15 @@ void nwk_conflictClear(void);
 void nwk_localConflict(void);
 #endif
 
+/* memcpy that the compiler does not expand, for the request, confirm or
+ * indication a handler takes out of its buffer: an expanded copy puts every
+ * field together octet by octet, a copy in memory at the alignment of an
+ * aligned(4) local is read by words. The symbol prefix is for the host tests. */
+#define NWK_STR2(x) #x
+#define NWK_STR(x)  NWK_STR2(x)
+extern void *nwk_load(void *d, const void *s,
+		      __SIZE_TYPE__ n) __asm__(NWK_STR(__USER_LABEL_PREFIX__) "memcpy");
+
 void nwk_timerStop(ev_timer_event_t *t);
 void nwk_timerStart(ev_timer_event_t *t, ev_timer_callback_t cb, u32 ms);
 #endif /* NWK_INT_H */

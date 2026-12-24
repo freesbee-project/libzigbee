@@ -290,7 +290,7 @@ static tl_zb_addition_neighbor_entry_t *candPick(bool rejoin)
 static void joinPollSend(void)
 {
 	zb_buf_t *buf = zb_buf_allocate();
-	mac_mlme_poll_req_t req;
+	mac_mlme_poll_req_t req __attribute__((aligned(4)));
 
 	if (buf == NULL) {
 		return;
@@ -448,9 +448,9 @@ static void assocSucceeded(const zb_mlme_associate_conf_t *c)
 void tl_zbMacMlmeAssociateConfirmHandler(void *arg)
 {
 	zb_buf_t *buf = (zb_buf_t *)arg;
-	zb_mlme_associate_conf_t c;
+	zb_mlme_associate_conf_t c __attribute__((aligned(4)));
 
-	memcpy(&c, buf->buf, sizeof c);
+	nwk_load(&c, buf->buf, sizeof c);
 	if (!g_join.active || g_join.method != NLME_REJOIN_METHOD_ASSOCIATION ||
 	    g_join.phase != JP_ASSOC) {
 		zb_buf_free(buf);
@@ -791,11 +791,11 @@ static bool joinScanPost(u32 chans, u8 scanType, u8 duration)
 void tl_zbNwkNlmeJoinRequestHandler(void *arg)
 {
 	zb_buf_t *buf = (zb_buf_t *)arg;
-	nlme_join_req_t req;
+	nlme_join_req_t req __attribute__((aligned(4)));
 	u32 chans;
 	u8 status = NWK_STATUS_SUCCESS;
 
-	memcpy(&req, buf->buf, sizeof req);
+	nwk_load(&req, buf->buf, sizeof req);
 	if (g_zbNwkCtx.state != NLME_STATE_IDLE || g_join.active) {
 		joinCnfPost(buf, NWK_STATUS_INVALID_REQUEST, g_zbNIB.nwkAddr, 0, NULL);
 		return;

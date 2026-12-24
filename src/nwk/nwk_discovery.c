@@ -62,10 +62,10 @@ static void edCnf(zb_buf_t *buf, u8 status, u8 size)
 void tl_zbNwkNlmeNwkDiscRequestHandler(void *arg)
 {
 	zb_buf_t *buf = (zb_buf_t *)arg;
-	nlme_nwkDisc_req_t req;
+	nlme_nwkDisc_req_t req __attribute__((aligned(4)));
 	u32 chans;
 
-	memcpy(&req, buf->buf, sizeof req);
+	nwk_load(&req, buf->buf, sizeof req);
 	if (g_zbNwkCtx.state != NLME_STATE_IDLE) {
 		discCnf(buf, NWK_STATUS_INVALID_REQUEST);
 		return;
@@ -87,9 +87,9 @@ void tl_zbNwkNlmeNwkDiscRequestHandler(void *arg)
 void tl_zbNwkNlmeEDScanRequestHandler(void *arg)
 {
 	zb_buf_t *buf = (zb_buf_t *)arg;
-	nlme_edScan_req_t req;
+	nlme_edScan_req_t req __attribute__((aligned(4)));
 
-	memcpy(&req, buf->buf, sizeof req);
+	nwk_load(&req, buf->buf, sizeof req);
 	if (g_zbNwkCtx.state != NLME_STATE_IDLE) {
 		edCnf(buf, NWK_STATUS_INVALID_REQUEST, 0);
 		return;

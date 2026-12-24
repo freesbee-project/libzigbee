@@ -550,9 +550,9 @@ void nwk_conflictClear(void)
 /* MLME-START confirm of a PAN ID change (nwk-join.md 11). */
 void nwk_panIdStartCnf(zb_buf_t *buf)
 {
-	mac_mlme_startCnf_t c;
+	mac_mlme_startCnf_t c __attribute__((aligned(4)));
 
-	memcpy(&c, buf->buf, sizeof c);
+	nwk_load(&c, buf->buf, sizeof c);
 	g_zbNwkCtx.state = NLME_STATE_IDLE;
 	if (c.status != MAC_SUCCESS) {
 		panClear();

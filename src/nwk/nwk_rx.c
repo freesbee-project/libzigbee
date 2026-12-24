@@ -163,7 +163,7 @@ static void rxSendLeave(u16 dst)
 void nwk_dataIndicate(nwk_rx_t *rx)
 {
 	zb_buf_t *buf = rx->buf;
-	nlde_data_ind_t ind;
+	nlde_data_ind_t ind __attribute__((aligned(4)));
 	u8 off = (u8)((sizeof ind + 3) & ~3u);
 	u8 n = rx->payloadLen;
 
@@ -235,7 +235,7 @@ void nwk_cmdDispatch(nwk_rx_t *rx)
 void tl_zbMacMcpsDataIndicationHandler(void *arg)
 {
 	zb_buf_t *buf = (zb_buf_t *)arg;
-	zb_mscp_data_ind_t ind;
+	zb_mscp_data_ind_t ind __attribute__((aligned(4)));
 	nwk_rx_t rx;
 	u8 *frame;
 	u16 fc, hdrLen, dst, src, own;
@@ -243,7 +243,7 @@ void tl_zbMacMcpsDataIndicationHandler(void *arg)
 	bool joining;
 	bool learn, groupFrame, groupMember;
 
-	memcpy(&ind, buf->buf, sizeof ind);
+	nwk_load(&ind, buf->buf, sizeof ind);
 	if (ind.msdu == NULL || ind.msduLength < 2) {
 		rxDrop(buf, TRUE);
 		return;

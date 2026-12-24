@@ -25,7 +25,7 @@
 
 typedef struct {
 	zb_buf_t *buf; /* NULL when free */
-	nlme_join_ind_t ind;
+	nlme_join_ind_t ind __attribute__((aligned(4)));
 } _attribute_aligned_(4) nwkRejoinSlot_t;
 
 static nwkRejoinSlot_t rejoinSlot[NWK_REJOIN_SLOTS];
@@ -165,10 +165,10 @@ void nwk_permitJoinClose(void)
 void tl_zbNwkNlmePermitJoiningRequestHandler(void *arg)
 {
 	zb_buf_t *buf = (zb_buf_t *)arg;
-	nlme_permitJoining_req_t req;
+	nlme_permitJoining_req_t req __attribute__((aligned(4)));
 	u8 status = NWK_STATUS_SUCCESS;
 
-	memcpy(&req, buf->buf, sizeof(req));
+	nwk_load(&req, buf->buf, sizeof(req));
 	if (!g_zbNwkCtx.joined || !g_zbNwkCtx.joinAccept || g_zbNIB.capabilityInfo.devType == 0) {
 		status = NWK_STATUS_INVALID_REQUEST;
 	} else if (req.permitDuration == 0) {
@@ -188,13 +188,13 @@ void tl_zbNwkNlmePermitJoiningRequestHandler(void *arg)
 void tl_zbNwkNlmeDirectJoinRequestHandler(void *arg)
 {
 	zb_buf_t *buf = (zb_buf_t *)arg;
-	nlme_directJoin_req_t req;
+	nlme_directJoin_req_t req __attribute__((aligned(4)));
 	nlme_directJoin_cnf_t cnf;
 	tl_zb_normal_neighbor_entry_t e;
 	u16 ref = 0;
 	u8 relationship;
 
-	memcpy(&req, buf->buf, sizeof(req));
+	nwk_load(&req, buf->buf, sizeof(req));
 	memcpy(cnf.deviceAddr, req.deviceAddr, sizeof(addrExt_t));
 	cnf.status = NWK_STATUS_SUCCESS;
 
@@ -220,7 +220,7 @@ void tl_zbNwkNlmeDirectJoinRequestHandler(void *arg)
 void tl_zbMacMlmeAssociateIndicationHandler(void *arg)
 {
 	zb_buf_t *buf = (zb_buf_t *)arg;
-	zb_mlme_associate_ind_t ind;
+	zb_mlme_associate_ind_t ind __attribute__((aligned(4)));
 	zb_mlme_associate_resp_t resp;
 	tl_zb_normal_neighbor_entry_t *old;
 	tl_zb_normal_neighbor_entry_t e;
@@ -229,7 +229,7 @@ void tl_zbMacMlmeAssociateIndicationHandler(void *arg)
 	u8 status = MAC_SUCCESS;
 	u8 relationship;
 
-	memcpy(&ind, buf->buf, sizeof(ind));
+	nwk_load(&ind, buf->buf, sizeof(ind));
 	if (g_zbMacPib.associationPermit == 0 || !g_zbNwkCtx.joined || g_zbNwkCtx.joined_pro) {
 		/* No response: the MAC releases the request with the buffer. */
 		zb_buf_free(buf);
@@ -281,11 +281,11 @@ void tl_zbMacMlmeAssociateIndicationHandler(void *arg)
 void tl_zbMacMlmeCommStatusIndicationHandler(void *arg)
 {
 	zb_buf_t *buf = (zb_buf_t *)arg;
-	zb_mlme_comm_status_ind_t ind;
+	zb_mlme_comm_status_ind_t ind __attribute__((aligned(4)));
 	nlme_join_ind_t jind;
 	tl_zb_normal_neighbor_entry_t *e;
 
-	memcpy(&ind, buf->buf, sizeof(ind));
+	nwk_load(&ind, buf->buf, sizeof(ind));
 	if (ind.status != MAC_SUCCESS && ind.status != MAC_STA_FRAME_PENDING) {
 		/* Not delivered: nothing is reported, the record times out. */
 		zb_buf_free(buf);
@@ -386,11 +386,11 @@ void tl_zbMacMlmeOrphanIndicationHandler(void *arg)
 {
 #if ZB_ROUTER_ROLE
 	zb_buf_t *buf = (zb_buf_t *)arg;
-	mac_mlme_orphan_ind_t ind;
+	mac_mlme_orphan_ind_t ind __attribute__((aligned(4)));
 	mac_mlme_orphan_resp_t resp;
 	tl_zb_normal_neighbor_entry_t *e;
 
-	memcpy(&ind, buf->buf, sizeof(ind));
+	nwk_load(&ind, buf->buf, sizeof(ind));
 	e = nwk_neTblGetByExtAddr(ind.orphanAddr);
 	if (!g_zbNwkCtx.joined || e == NULL || e->relationship != NEIGHBOR_IS_CHILD) {
 		/* Not our child: no response, the buffer is released. */
@@ -414,11 +414,11 @@ void tl_zbMacMlmePollIndicationHandler(void *arg)
 {
 #if ZB_ROUTER_ROLE
 	zb_buf_t *buf = (zb_buf_t *)arg;
-	mac_mlme_poll_ind_t ind;
+	mac_mlme_poll_ind_t ind __attribute__((aligned(4)));
 	tl_zb_normal_neighbor_entry_t *e;
 	u16 shortAddr;
 
-	memcpy(&ind, buf->buf, sizeof(ind));
+	nwk_load(&ind, buf->buf, sizeof(ind));
 	zb_buf_free(buf);
 	if (ind.addrMode == ZB_ADDR_16BIT_DEV_OR_BROADCAST) {
 		shortAddr = ind.devAddr.shortAddr;
@@ -470,7 +470,7 @@ void nwk_rejoinReqCmd(nwk_rx_t *rx, const nwkCmd_t *cmd)
 	bool secured = rx->secured;
 	tl_zb_normal_neighbor_entry_t *old;
 	tl_zb_normal_neighbor_entry_t e;
-	nlme_join_ind_t ind;
+	nlme_join_ind_t ind __attribute__((aligned(4)));
 	nwkCmd_t rsp;
 	nwk_frame_t f;
 	u16 addr = MAC_SHORT_ADDR_NONE;
@@ -572,7 +572,7 @@ void nwk_rejoinReqCmd(nwk_rx_t *rx, const nwkCmd_t *cmd)
 void nwk_rejoinRspDone(zb_buf_t *buf, u8 status, u16 nwkDst)
 {
 	int i = rejoinSlotFind(buf);
-	nlme_join_ind_t ind;
+	nlme_join_ind_t ind __attribute__((aligned(4)));
 
 	(void)nwkDst;
 	if (i < 0) {

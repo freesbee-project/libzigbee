@@ -140,13 +140,13 @@ static u8 leaveRemoteStart(const u8 *devExt, u16 dst, bool rejoin, bool removeCh
 void tl_zbNwkNlmeLeaveRequestHandler(void *arg)
 {
 	zb_buf_t *buf = (zb_buf_t *)arg;
-	nlme_leave_req_t req;
+	nlme_leave_req_t req __attribute__((aligned(4)));
 	tl_zb_normal_neighbor_entry_t *e;
 	u8 zero[EXT_ADDR_LEN];
 	u16 dst;
 	u8 st;
 
-	memcpy(&req, buf->buf, sizeof req);
+	nwk_load(&req, buf->buf, sizeof req);
 	memset(zero, 0, sizeof zero);
 
 	if (ZB_IS_64BIT_ADDR_ZERO(req.deviceAddr) ||

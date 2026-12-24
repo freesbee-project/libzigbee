@@ -54,7 +54,7 @@ static void txFail(nwk_frame_t *f, u16 macDst, u8 status)
 
 void nwk_dataConfirm(zb_buf_t *buf, u8 handle, u8 status)
 {
-	nlde_data_cnf_t c;
+	nlde_data_cnf_t c __attribute__((aligned(4)));
 
 	if (handle >= NWK_INTERNAL_NSDU_HANDLE) {
 		zb_buf_free(buf);
@@ -320,12 +320,12 @@ void nwk_frameTransmit(nwk_frame_t *f, u16 macDst)
 
 void nwk_interPanDataReq(zb_buf_t *buf, u16 dstPanId)
 {
-	nlde_data_req_t req;
+	nlde_data_req_t req __attribute__((aligned(4)));
 	zb_mscp_data_req_t mreq;
 	u8 *frame;
 	u16 frameLen;
 
-	memcpy(&req, buf->buf, sizeof req);
+	nwk_load(&req, buf->buf, sizeof req);
 	frameLen = (u16)(2 + req.nsduLen);
 	if (req.nsdu == NULL || (u8 *)req.nsdu < buf->buf + 2 ||
 	    !txRoomOk(buf, req.nsdu - 2, frameLen)) {
@@ -359,12 +359,12 @@ void nwk_interPanDataReq(zb_buf_t *buf, u16 dstPanId)
 void tl_zbNwkNldeDataRequestHandler(void *arg)
 {
 	zb_buf_t *buf = (zb_buf_t *)arg;
-	nlde_data_req_t req;
+	nlde_data_req_t req __attribute__((aligned(4)));
 	nwk_frame_t f;
 	nwk_hdr_t *h;
 	bool group;
 
-	memcpy(&req, buf->buf, sizeof req);
+	nwk_load(&req, buf->buf, sizeof req);
 	if (!g_zbNwkCtx.joined || g_zbNwkCtx.user_state != NLME_IDLE) {
 		nwk_dataConfirm(buf, req.ndsuHandle, NWK_STATUS_INVALID_REQUEST);
 		return;
@@ -443,7 +443,7 @@ void tl_zbNwkNldeDataRequestHandler(void *arg)
 void tl_zbMacMcpsDataConfirmHandler(void *arg)
 {
 	zb_buf_t *buf = (zb_buf_t *)arg;
-	zb_mscp_data_conf_t c;
+	zb_mscp_data_conf_t c __attribute__((aligned(4)));
 	u16 fc, dst, macDst;
 	u8 status, handle;
 	bool own, pending;
@@ -452,7 +452,7 @@ void tl_zbMacMcpsDataConfirmHandler(void *arg)
 	bool srcRoute;
 #endif
 
-	memcpy(&c, buf->buf, sizeof c);
+	nwk_load(&c, buf->buf, sizeof c);
 #if ZB_ROUTER_ROLE
 	/* Green Power sends MAC frames of its own, without a NWK header. */
 	if (c.msduHandle >= GP_HANDLE_MIN && c.msduHandle <= GP_HANDLE_TUNNELED_GPD_CMD) {

@@ -1163,10 +1163,10 @@ void nwk_routeSecondTick(void)
 void tl_zbNwkNlmeRouteDiscRequestHandler(void *arg)
 {
 	zb_buf_t *buf = (zb_buf_t *)arg;
-	nlme_routeDisc_req_t req;
+	nlme_routeDisc_req_t req __attribute__((aligned(4)));
 	nlme_routeDisc_cnf_t cnf;
 
-	memcpy(&req, buf->buf, sizeof(req));
+	nwk_load(&req, buf->buf, sizeof(req));
 	cnf.status = NWK_STATUS_SUCCESS;
 	cnf.nwkStatusCode = 0;
 
