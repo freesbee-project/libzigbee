@@ -13,6 +13,7 @@
 /* Delay between the leave confirm and the end of the membership (zdo.md 4.10).
  * Routers and coordinators wait four passive acknowledgement timeouts. */
 #define LEAVE_DELAY_ED_MS   200u
+#define LEAVE_RETRY_MS      1000
 #define LEAVE_DELAY_RC_MULT 4u
 
 #define ZDO_CHANNEL_MIN      11u
@@ -23,6 +24,7 @@
 static ev_timer_event_t pollEvt;  /* end device poll period */
 static ev_timer_event_t leaveEvt; /* end of the membership after a leave */
 static bool leaveRejoin;          /* the leave being finished asks for rejoin */
+static bool leaveRetrying;        /* its rejoin has not started yet */
 static u8 parentFails;            /* consecutive parent link failures */
 
 /* The mask of the channel the device is on; 0 when it is out of range. */
@@ -246,23 +248,42 @@ static void leaveFinishWithoutRejoin(void)
 	}
 }
 
-/* End of the membership. With rejoin, a single rejoin on the current channel;
- * when that cannot start, the device leaves without rejoin instead. */
+/* End of the membership. With rejoin, a single rejoin on the current channel.
+ * While it cannot start (no buffer, an NLME request still in flight) it is tried
+ * again: the network data is not given up for that. */
 static int leaveEnd(void *arg)
 {
-	(void)arg;
-	g_zbNwkCtx.joined = FALSE;
-	if (leaveRejoin) {
-		u32 mask = ownChannelMask();
+	u32 mask = ownChannelMask();
 
-		if (mask != 0 &&
-		    zdo_nwkRejoinStart(mask, zdo_cfg_attributes.config_nwk_scan_duration) ==
-			    ZDO_SUCCESS) {
+	(void)arg;
+	if (!leaveRetrying) {
+		g_zbNwkCtx.joined = FALSE;
+		if (!leaveRejoin) {
+			leaveFinishWithoutRejoin();
 			return -1;
 		}
+	} else if (g_zbNwkCtx.joined) {
+		return -1; /* the application has joined meanwhile */
 	}
-	leaveFinishWithoutRejoin();
-	return -1;
+	if (ZB_IS_64BIT_ADDR_ZERO(g_zbNIB.extPANId) &&
+	    ZB_IS_64BIT_ADDR_ZERO(aps_ib.aps_use_ext_panid)) {
+		/* There is no network to come back to. */
+		if (!leaveRetrying) {
+			leaveFinishWithoutRejoin();
+		}
+		return -1;
+	}
+	if (mask == 0) {
+		mask = aps_ib.aps_channel_mask;
+	}
+	if (zdo_nwkRejoinStart(mask, zdo_cfg_attributes.config_nwk_scan_duration) == ZDO_SUCCESS) {
+		return -1;
+	}
+	if (!leaveRetrying) {
+		leaveRetrying = TRUE;
+		ZB_SET_USER_STATE(NLME_IDLE); /* frames are received again */
+	}
+	return LEAVE_RETRY_MS;
 }
 
 /* NLME-LEAVE.confirm. For this device: stop the manager and polling, and end
@@ -291,6 +312,7 @@ void zdo_nlmeLeaveCnf(void *buf)
 	zdo_mgrAbort();
 	zdo_pollStop();
 	leaveRejoin = rejoin;
+	leaveRetrying = FALSE;
 	if (ev_timer_exist(&leaveEvt)) {
 		ev_unon_timer(&leaveEvt);
 	}

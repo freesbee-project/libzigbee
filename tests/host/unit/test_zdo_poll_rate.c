@@ -9,6 +9,7 @@
 #include "fake_timer.h"
 
 nwk_ctx_t g_zbNwkCtx;
+aps_pib_attributes_t aps_ib;
 zb_info_t g_zbInfo;
 ss_info_base_t ss_ib;
 const addrExt_t g_zero_addr;

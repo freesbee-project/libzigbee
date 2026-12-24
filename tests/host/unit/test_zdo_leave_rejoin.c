@@ -1,0 +1,82 @@
+/* SOURCES: src/zdo/zdo_leave.c
+ * ROLE: ed */
+/* A rejoin after a leave that cannot start is tried again and the network data
+ * stays; a parent failure whose direct join cannot start keeps the polling. */
+#include "zbi.h"
+#include "zdo_int.h"
+#include "zdo_if.h"
+#include "drv_nv.h"
+#include "test.h"
+#include "fake_timer.h"
+
+aps_pib_attributes_t aps_ib;
+zb_info_t g_zbInfo;
+ss_info_base_t ss_ib;
+nwk_ctx_t g_zbNwkCtx;
+tl_zb_mac_ctx_t g_zbMacCtx;
+zdo_attrCfg_t zdo_cfg_attributes;
+zdo_appIndCb_t *zdoAppIndCbLst;
+zdo_touchLinkCb_t *zdoTouchLinkCb;
+const addrExt_t g_zero_addr;
+
+static int erased, starts, directs;
+static zdo_status_t startSts = ZDO_INVALID_REQUEST;
+
+nv_sts_t nv_resetToFactoryNew(void)
+{
+	erased++;
+	return NV_SUCC;
+}
+
+zdo_status_t zdo_nwkRejoinStart(u32 scanChannels, u8 scanDuration)
+{
+	(void)scanChannels;
+	(void)scanDuration;
+	starts++;
+	return startSts;
+}
+
+zdo_status_t zdo_nwkDirectJoinStart(u32 scanChannels, u8 scanDuration)
+{
+	(void)scanChannels;
+	(void)scanDuration;
+	directs++;
+	return startSts;
+}
+
+bool bdb_isIdle(void)
+{
+	return TRUE;
+}
+
+int main(void)
+{
+	static zb_buf_t buf;
+	nlme_leave_cnf_t cnf;
+	ev_timer_event_t *t;
+
+	g_zbNwkCtx.joined = 1;
+	g_zbNIB.extPANId[0] = 1;
+	g_zbMacPib.phyChannelCur = 11;
+
+	zdo_cfg_attributes.config_parent_link_retry_threshold = 1;
+	zdo_pollStart(500);
+	zdo_parentFailure();
+	CHECK(directs == 1 && zdo_pollPeriod() == 500);
+
+	memset(&cnf, 0, sizeof cnf);
+	memcpy(buf.buf, &cnf, sizeof cnf);
+	buf.hdr.leaveRejoin = 1;
+	zdo_nlmeLeaveCnf(&buf);
+	t = t_running();
+	CHECK(t != NULL);
+	if (t == NULL) {
+		return 1;
+	}
+	t_expire(t);
+	CHECK(starts == 1 && erased == 0 && t_running() == t);
+	startSts = ZDO_SUCCESS;
+	t_expire(t);
+	CHECK(starts == 2 && erased == 0 && t_running() == NULL);
+	return t_failed != 0;
+}

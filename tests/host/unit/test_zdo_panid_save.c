@@ -9,6 +9,7 @@ nwk_ctx_t g_zbNwkCtx;
 ss_info_base_t ss_ib;
 zdo_touchLinkCb_t *zdoTouchLinkCb;
 zdo_attrCfg_t zdo_cfg_attributes;
+aps_pib_attributes_t aps_ib;
 zb_info_t g_zbInfo;
 const addrExt_t g_zero_addr;
 zdo_appIndCb_t *zdoAppIndCbLst;

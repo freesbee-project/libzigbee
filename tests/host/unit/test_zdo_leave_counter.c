@@ -9,6 +9,7 @@
 #include "test.h"
 #include "fake_timer.h"
 
+aps_pib_attributes_t aps_ib;
 zb_info_t g_zbInfo;
 ss_info_base_t ss_ib;
 nwk_ctx_t g_zbNwkCtx;
