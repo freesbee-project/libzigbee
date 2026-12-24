@@ -18,17 +18,16 @@
 
 #if ZB_ROUTER_ROLE
 
-/* Rejoin responses whose delivery is still awaited (nwk_rejoinRspDone). The
- * indication belongs to the response buffer, so it is kept with it. A full
- * table sends the response without the indication. */
-#define NWK_REJOIN_SLOTS 4
-
+/* The NLME-JOIN.indication of a rejoin waits for the delivery of the response
+ * (nwk_rejoinRspDone). It is kept at the end of the response buffer: the
+ * command and its MIC are in front of NWK_ALLOC_LEN octets of room, and the MAC
+ * request and confirm are written at the start of the buffer. */
 typedef struct {
-	zb_buf_t *buf; /* NULL when free */
-	nlme_join_ind_t ind __attribute__((aligned(4)));
-} _attribute_aligned_(4) nwkRejoinSlot_t;
+	bool kept; /* FALSE: a refusal, nothing to indicate */
+	nlme_join_ind_t ind;
+} rejoinInd_t;
 
-static nwkRejoinSlot_t rejoinSlot[NWK_REJOIN_SLOTS];
+typedef char rejoinIndRoom[sizeof(rejoinInd_t) <= NWK_ALLOC_LEN - 8u - SS_MIC_LEN ? 1 : -1];
 
 /* Permit joining countdown, seconds (nwk-join.md 7); PERMIT_FOREVER has no
  * end. */
@@ -119,31 +118,18 @@ static u16 rejoinAddr(u16 src, const addrExt_t ext)
 	return tl_zbNwkStochasticAddrCal();
 }
 
-/* Index of the slot that holds buf, or -1. */
-static int rejoinSlotFind(zb_buf_t *buf)
+static u8 *rejoinIndAt(zb_buf_t *buf)
 {
-	u8 i;
-
-	for (i = 0; i < NWK_REJOIN_SLOTS; i++) {
-		if (rejoinSlot[i].buf == buf) {
-			return (int)i;
-		}
-	}
-	return -1;
+	return buf->buf + ZB_BUF_SIZE - sizeof(rejoinInd_t);
 }
 
-/* Keeps the indication of a rejoin response that is being sent. */
-static void rejoinSlotAdd(zb_buf_t *buf, const nlme_join_ind_t *ind)
+static void rejoinIndKeep(zb_buf_t *buf, const nlme_join_ind_t *ind, bool kept)
 {
-	u8 i;
+	rejoinInd_t r;
 
-	for (i = 0; i < NWK_REJOIN_SLOTS; i++) {
-		if (rejoinSlot[i].buf == NULL) {
-			rejoinSlot[i].buf = buf;
-			rejoinSlot[i].ind = *ind;
-			return;
-		}
-	}
+	r.kept = kept;
+	r.ind = *ind;
+	memcpy(rejoinIndAt(buf), &r, sizeof r);
 }
 
 /* ---- permit joining (nwk-join.md 7) ------------------------------------- */
@@ -559,10 +545,8 @@ void nwk_rejoinReqCmd(nwk_rx_t *rx, const nwkCmd_t *cmd)
 		 * or not it is in the neighbour table under this address. */
 		f.flags |= NWK_TXF_INDIRECT;
 	}
-	if (status == MAC_SUCCESS) {
-		/* Registered before the frame goes: its result may arrive at once. */
-		rejoinSlotAdd(f.buf, &ind);
-	}
+	/* Before the frame goes: its result may arrive at once. */
+	rejoinIndKeep(f.buf, &ind, status == MAC_SUCCESS);
 	/* A receiver-off device polls with the address of the request. */
 	nwk_frameTransmit(&f, macSrc);
 }
@@ -571,18 +555,12 @@ void nwk_rejoinReqCmd(nwk_rx_t *rx, const nwkCmd_t *cmd)
  * only when the response was delivered. */
 void nwk_rejoinRspDone(zb_buf_t *buf, u8 status, u16 nwkDst)
 {
-	int i = rejoinSlotFind(buf);
-	nlme_join_ind_t ind __attribute__((aligned(4)));
+	rejoinInd_t keep;
 
 	(void)nwkDst;
-	if (i < 0) {
-		zb_buf_free(buf);
-		return;
-	}
-	ind = rejoinSlot[i].ind;
-	rejoinSlot[i].buf = NULL;
-	if (status == MAC_SUCCESS || status == MAC_STA_FRAME_PENDING) {
-		joinIndPost(buf, &ind);
+	memcpy(&keep, rejoinIndAt(buf), sizeof keep);
+	if (keep.kept && (status == MAC_SUCCESS || status == MAC_STA_FRAME_PENDING)) {
+		joinIndPost(buf, &keep.ind);
 	} else {
 		zb_buf_free(buf);
 	}
