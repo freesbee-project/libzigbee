@@ -36,6 +36,10 @@ enum {
 
 static struct {
 	zb_buf_t *buf; /* request buffer, kept until the confirm */
+	tl_zb_addition_neighbor_entry_t *cand;
+	u32 chans; /* requested channels */
+	u16 origPan;
+	u16 origShort;
 	bool bufInMac; /* buf is with the MAC */
 	bool active;
 	bool abort; /* reset or leave: confirm when buf is back */
@@ -43,15 +47,11 @@ static struct {
 	u8 method;  /* rejoinNwk_method_t of the running join */
 	u8 phase;
 	u8 lastStatus; /* status of the last failed candidate */
-	u32 chans;     /* requested channels */
 	u8 scanDur;
 	capability_info_t cap;
 	bool secure;       /* SecurityEnable of the request */
 	extPANId_t reqExt; /* extended PAN ID requested */
-	tl_zb_addition_neighbor_entry_t *cand;
-	u8 origChannel; /* own network before a rejoin */
-	u16 origPan;
-	u16 origShort;
+	u8 origChannel;    /* own network before a rejoin */
 } _attribute_aligned_(4) g_join;
 
 static ev_timer_event_t g_waitEvt; /* rejoin response wait, with the data polls */

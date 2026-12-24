@@ -118,11 +118,11 @@ typedef char nwkHeadRoom[(((ZB_BUF_SIZE - 8u - (NWK_MAX_FRAME - (NWK_REQ_WORDS -
  * SS_MIC_LEN behind. */
 typedef struct {
 	zb_buf_t *buf;
-	nwk_hdr_t hdr;
 	u8 *payload;
 	u8 len;
 	u8 handle; /* APS handle (< 0xc0) or nwk_internal_handle_t */
 	u8 flags;
+	nwk_hdr_t hdr _attribute_aligned_(4);
 } _attribute_aligned_(4) nwk_frame_t;
 
 /* Build header, secure and hand the frame to the MAC for next hop macDst
@@ -172,18 +172,18 @@ u8 nwk_maxRadius(void); /* 2 * maxDepth */
 
 typedef struct {
 	zb_buf_t *buf;
-	nwk_hdr_t hdr;
 	u8 *frame;   /* first octet of the NWK header */
 	u8 *payload; /* behind header and auxiliary header */
-	u8 payloadLen;
+	u32 timestamp;
 	u16 macSrc;
 	u16 macDst;
 	u16 macDstPan;
+	u8 payloadLen;
 	u8 lqi;
 	s8 rssi;
-	u32 timestamp;
 	bool secured;
 	bool unicast; /* MAC unicast */
+	nwk_hdr_t hdr _attribute_aligned_(4);
 } _attribute_aligned_(4) nwk_rx_t;
 
 /* The hook of tl_nwkDataIndRegister, or NULL (nwk.c). */
