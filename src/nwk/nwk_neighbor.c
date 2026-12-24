@@ -85,16 +85,17 @@ static void nbRecount(void)
 	g_zb_neighborTbl.childrenNum = children;
 }
 
-/* Takes an entry from the free list; NULL when there is none. */
+/* A place of the table that is not in use; NULL when there is none. */
 static tl_zb_normal_neighbor_entry_t *nbTake(void)
 {
-	tl_zb_normal_neighbor_entry_t *e = g_zb_neighborTbl.freeHead;
+	u8 i, n = nbCap();
 
-	if (e) {
-		g_zb_neighborTbl.freeHead = e->freeNext;
-		e->freeNext = NULL;
+	for (i = 0; i < n; i++) {
+		if (!g_zb_neighborTbl.neighborTbl[i].used) {
+			return &g_zb_neighborTbl.neighborTbl[i];
+		}
 	}
-	return e;
+	return NULL;
 }
 
 /* Unlinks a used entry from the active list, clears it and frees it. */
@@ -109,8 +110,6 @@ static void nbRelease(tl_zb_normal_neighbor_entry_t *e)
 		*pp = e->activeNext;
 	}
 	memset(e, 0, sizeof(*e));
-	e->freeNext = g_zb_neighborTbl.freeHead;
-	g_zb_neighborTbl.freeHead = e;
 }
 
 /* The used entry that refers to address map index idx, or NULL. */
@@ -206,17 +205,8 @@ bool nwk_neighborEvictable(void)
 
 void tl_zbNeighborTableInit(void)
 {
-	u8 i, n = nbCap();
-
 	memset(g_zb_neighborTbl.neighborTbl, 0, sizeof(g_zb_neighborTbl.neighborTbl));
 	g_zb_neighborTbl.activeHead = NULL;
-	g_zb_neighborTbl.freeHead = NULL;
-	for (i = n; i > 0; i--) {
-		tl_zb_normal_neighbor_entry_t *e = &g_zb_neighborTbl.neighborTbl[i - 1];
-
-		e->freeNext = g_zb_neighborTbl.freeHead;
-		g_zb_neighborTbl.freeHead = e;
-	}
 	g_zb_neighborTbl.normalNeighborNum = 0;
 	g_zb_neighborTbl.childrenNum = 0;
 	tl_zbAdditionNeighborReset();
@@ -264,7 +254,6 @@ tl_zb_normal_neighbor_entry_t *tl_zbNeighborTableUpdate(tl_zb_normal_neighbor_en
 	}
 
 	rec = *entry;
-	rec.freeNext = NULL;
 	rec.activeNext = dst->activeNext;
 	rec.used = 1;
 	*dst = rec;

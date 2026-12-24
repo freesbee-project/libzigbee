@@ -106,16 +106,19 @@ static void amSetRef(u16 *ref, u16 value)
 	}
 }
 
-/* Take an entry from the free list; NULL when there is none. */
+/* Takes a place that is not in use; NULL when there is none. */
 static tl_zb_addr_map_entry_t *amAlloc(void)
 {
-	tl_zb_addr_map_entry_t *e = g_nwkAddrMap.freeHead;
+	tl_zb_addr_map_entry_t *e = g_nwkAddrMap.addrMap;
+	u16 n = amSize();
 
-	if (!e) {
+	while (n != 0 && e->used) {
+		e++;
+		n--;
+	}
+	if (n == 0) {
 		return NULL;
 	}
-	g_nwkAddrMap.freeHead = e->freeNext;
-	e->freeNext = NULL;
 	e->used = 1;
 	e->bind = 0;
 	e->aps_dup_cnt = 0;
@@ -138,8 +141,6 @@ static void amRelease(tl_zb_addr_map_entry_t *e)
 		*pp = e->activeNext;
 	}
 	memset(e, 0, sizeof(*e));
-	e->freeNext = g_nwkAddrMap.freeHead;
-	g_nwkAddrMap.freeHead = e;
 	g_nwkAddrMap.validNum--;
 }
 
@@ -168,18 +169,9 @@ static void amDropStale(u16 keep, u16 shortAddr)
 
 void tl_zbNwkAddrMapInit(void)
 {
-	u16 i, n = amSize();
-
 	memset(g_nwkAddrMap.addrMap, 0, sizeof(g_nwkAddrMap.addrMap));
 	g_nwkAddrMap.activeHead = NULL;
-	g_nwkAddrMap.freeHead = NULL;
 	g_nwkAddrMap.validNum = 0;
-	for (i = n; i > 0; i--) {
-		tl_zb_addr_map_entry_t *e = &g_nwkAddrMap.addrMap[i - 1];
-
-		e->freeNext = g_nwkAddrMap.freeHead;
-		g_nwkAddrMap.freeHead = e;
-	}
 }
 
 zb_nwk_status_t tl_zbNwkAddrMapAdd(u16 shortAddr, addrExt_t extAddr, u16 *ref)
