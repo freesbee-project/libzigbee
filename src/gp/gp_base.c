@@ -10,6 +10,7 @@
 #include "zbi.h"
 #include "ev_timer.h"
 #include "gp_base.h"
+#include "zb_af.h"
 
 #if ZB_ROUTER_ROLE
 
@@ -29,9 +30,7 @@
 #define GP_ANNCE_BROADCAST  0xFFFD
 #define GP_ANNCE_CLUSTER    0x0013
 #define GP_ANNCE_PROFILE    0x0000
-#define GP_ANNCE_LEN        (8 + 8 + 12) /* NWK header, APS header, ZDP payload */
-#define GP_ANNCE_HANDLE     0xFF         /* not a GP handle: NWK releases the confirm */
-#define GP_NWK_FC_DATA_V2   0x0008       /* data frame, protocol version 2 */
+#define GP_ANNCE_LEN        12 /* ZDP payload */
 
 /* The temporary channel period (gp.md 7, 9). Module-owned, so that it cannot
  * fail to start. */
@@ -137,52 +136,30 @@ u8 gppTunnelingDelayGet(bool rxAfterTx, u8 lqi, bool firstToForward, bool noRout
 }
 
 /* Broadcasts a Device_annce with the alias as NWK source and short address,
- * IEEE address all 0xFF and capability 0 (gp.md 6). The frame is built here:
- * data frame, APS unicast to ZDO, ZDP sequence number and APS counter 0. */
+ * IEEE address all 0xFF and capability 0 (gp.md 6). It goes through the stack,
+ * which secures it like any other data frame (R22 4.3.1.2); ZDP sequence number
+ * and APS counter are 0. */
 void gpDevAnnceAliasSend(u16 aliasNwkAddr)
 {
-	zb_buf_t *buf;
-	zb_mscp_data_req_t req;
-	u16 off = (u16)(ZB_BUF_SIZE - 2 - GP_ANNCE_LEN);
-	u8 *p;
+	u8 pdu[GP_ANNCE_LEN];
+	epInfo_t info;
+	u8 apsCnt = 0;
+	u8 *p = pdu;
 
-	buf = zb_buf_allocate();
-	if (buf == NULL) {
-		return;
-	}
-	p = buf->buf + off;
-	/* NWK header: frame control, destination, source, radius, sequence. */
-	p = zbi_put16(p, GP_NWK_FC_DATA_V2);
-	p = zbi_put16(p, GP_ANNCE_BROADCAST);
-	p = zbi_put16(p, aliasNwkAddr);
-	*p++ = GP_ANNCE_NWK_RADIUS;
-	*p++ = 0;
-	/* APS header: frame control, destination endpoint, cluster, profile,
-	 * source endpoint, counter. */
-	*p++ = 0;
-	*p++ = 0;
-	p = zbi_put16(p, GP_ANNCE_CLUSTER);
-	p = zbi_put16(p, GP_ANNCE_PROFILE);
-	*p++ = 0;
-	*p++ = 0;
-	/* ZDP payload: sequence number, NWK address, IEEE address, capability. */
-	*p++ = 0;
+	*p++ = 0; /* sequence number */
 	p = zbi_put16(p, aliasNwkAddr);
 	memset(p, 0xFF, sizeof(addrExt_t));
 	p += sizeof(addrExt_t);
-	*p++ = 0;
+	*p = 0; /* capability */
 
-	memset(&req, 0, sizeof req);
-	req.dstPanId = NIB_PAN_ID();
-	req.srcAddr.addrMode = ZB_ADDR_16BIT_DEV_OR_BROADCAST;
-	req.dstAddr.addrMode = ZB_ADDR_16BIT_DEV_OR_BROADCAST;
-	req.dstAddr.addr.shortAddr = MAC_SHORT_ADDR_BROADCAST;
-	req.msduLength = GP_ANNCE_LEN;
-	req.msduHandle = GP_ANNCE_HANDLE;
-	req.msdu = buf->buf + off;
-	req.txOptions = 0;
-	memcpy(buf->buf, &req, sizeof req);
-	tl_zbMacMcpsDataRequest(buf);
+	memset(&info, 0, sizeof info);
+	info.dstAddrMode = APS_SHORT_DSTADDR_WITHEP;
+	info.dstAddr.shortAddr = GP_ANNCE_BROADCAST;
+	info.profileId = GP_ANNCE_PROFILE;
+	info.radius = GP_ANNCE_NWK_RADIUS;
+	info.useAlias = TRUE;
+	info.aliasSrcAddr = aliasNwkAddr;
+	(void)af_dataSend(0, &info, GP_ANNCE_CLUSTER, sizeof pdu, pdu, &apsCnt);
 }
 
 bool gpSecKeyTypeMappingChk(u8 secKeyTypeInProxy, u8 secKeyTypeFromGPDF)
