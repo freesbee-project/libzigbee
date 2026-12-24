@@ -5,43 +5,19 @@
 #include "ev.h"
 #include "ev_buffer.h"
 
-/* A queue as the code below sees it: the entries and the two indices. */
-typedef struct {
-	tl_zb_task_t *evt;
-	u8 *wptr;
-	u8 *rptr;
-	u8 depth;
-} _attribute_aligned_(4) taskq_ref_t;
-
-/* The layer queues TL_Q_MAC2NWK .. TL_Q_NWK2HIGH. Index i is layerQueue[i - 1]. */
-static tl_zbtaskq_stack_t layerQueue[TL_Q_TYPE_MAX - 1];
+/* The layer queues TL_Q_MAC2NWK .. TL_Q_NWK2HIGH. Index i is layerQueue[i - 1].
+ * They hold the data pointers alone: their consumers, all in the library, take
+ * no function from them. */
+static struct {
+	void *data[TL_ZBTASKQ_STACKUSE_SIZE];
+	u8 wptr;
+	u8 rptr;
+} _attribute_aligned_(4) layerQueue[TL_Q_TYPE_MAX - 1];
 
 /* Entries in a queue; the indices run modulo 256. */
 static _attribute_ram_code_ u8 countOf(u8 wptr, u8 rptr)
 {
 	return (u8)(wptr - rptr);
-}
-
-/* Resolves idx to its queue. FALSE for an index outside the table. */
-static _attribute_ram_code_ bool queueRef(u8 idx, taskq_ref_t *q)
-{
-	if (idx == TL_Q_EV_TASK) {
-		q->evt = taskQ_user.evt;
-		q->wptr = &taskQ_user.wptr;
-		q->rptr = &taskQ_user.rptr;
-		q->depth = ZB_TASKQ_USERUSE_SIZE;
-		return TRUE;
-	}
-	if (idx < TL_Q_TYPE_MAX) {
-		tl_zbtaskq_stack_t *s = &layerQueue[idx - 1];
-
-		q->evt = s->evt;
-		q->wptr = &s->wptr;
-		q->rptr = &s->rptr;
-		q->depth = TL_ZBTASKQ_STACKUSE_SIZE;
-		return TRUE;
-	}
-	return FALSE;
 }
 
 /* TRUE when p points into a packet buffer that is not in use. */
@@ -69,22 +45,35 @@ void zb_sched_init(void)
 
 _attribute_ram_code_ u8 tl_zbTaskQPush(u8 idx, tl_zb_task_t *task)
 {
-	taskq_ref_t q;
 	u8 ret = ZB_RET_OK;
 	u8 stale = 0;
 	u32 r;
 
-	if (!queueRef(idx, &q)) {
+	if (idx >= TL_Q_TYPE_MAX) {
 		return ZB_RET_OVERFLOW;
 	}
 
 	r = drv_disable_irq();
-	if (countOf(*q.wptr, *q.rptr) >= q.depth) {
-		ret = ZB_RET_OVERFLOW;
+	if (idx == TL_Q_EV_TASK) {
+		u8 w = taskQ_user.wptr;
+
+		if (countOf(w, taskQ_user.rptr) >= ZB_TASKQ_USERUSE_SIZE) {
+			ret = ZB_RET_OVERFLOW;
+		} else {
+			taskQ_user.evt[w % ZB_TASKQ_USERUSE_SIZE] = *task;
+			taskQ_user.wptr = w + 1;
+			stale = staleBuffer(task->data);
+		}
 	} else {
-		q.evt[*q.wptr % q.depth] = *task;
-		(*q.wptr)++;
-		stale = staleBuffer(task->data);
+		u8 w = layerQueue[idx - 1].wptr;
+
+		if (countOf(w, layerQueue[idx - 1].rptr) >= TL_ZBTASKQ_STACKUSE_SIZE) {
+			ret = ZB_RET_OVERFLOW;
+		} else {
+			layerQueue[idx - 1].data[w % TL_ZBTASKQ_STACKUSE_SIZE] = task->data;
+			layerQueue[idx - 1].wptr = w + 1;
+			stale = staleBuffer(task->data);
+		}
 	}
 	drv_restore_irq(r);
 
@@ -98,22 +87,35 @@ _attribute_ram_code_ u8 tl_zbTaskQPush(u8 idx, tl_zb_task_t *task)
 /* In flash: only the main loop takes from the queues. */
 tl_zb_task_t *tl_zbTaskQPop(u8 idx, tl_zb_task_t *taskInfo)
 {
-	taskq_ref_t q;
 	tl_zb_task_t *ret = NULL;
 	u8 stale = 0;
 	u32 r;
 
 	taskInfo->tlCb = NULL;
 	taskInfo->data = NULL;
-	if (!queueRef(idx, &q)) {
+	if (idx >= TL_Q_TYPE_MAX) {
 		return NULL;
 	}
 
 	r = drv_disable_irq();
-	if (countOf(*q.wptr, *q.rptr) != 0) {
-		ret = &q.evt[*q.rptr % q.depth];
-		*taskInfo = *ret;
-		(*q.rptr)++;
+	if (idx == TL_Q_EV_TASK) {
+		u8 rd = taskQ_user.rptr;
+
+		if (countOf(taskQ_user.wptr, rd) != 0) {
+			ret = &taskQ_user.evt[rd % ZB_TASKQ_USERUSE_SIZE];
+			*taskInfo = *ret;
+			taskQ_user.rptr = rd + 1;
+		}
+	} else {
+		u8 rd = layerQueue[idx - 1].rptr;
+
+		if (countOf(layerQueue[idx - 1].wptr, rd) != 0) {
+			taskInfo->data = layerQueue[idx - 1].data[rd % TL_ZBTASKQ_STACKUSE_SIZE];
+			layerQueue[idx - 1].rptr = rd + 1;
+			ret = taskInfo;
+		}
+	}
+	if (ret != NULL) {
 		stale = staleBuffer(taskInfo->data);
 	}
 	drv_restore_irq(r);

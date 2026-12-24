@@ -37,10 +37,7 @@ struct mac_trans_s {
  * context changes it only with interrupts masked. */
 static mac_trans_t *transHead;
 
-static _attribute_ram_code_ u8 addrLen(u8 mode)
-{
-	return mode == ZB_ADDR_64BIT_DEV ? sizeof(addrExt_t) : 2;
-}
+#define TRANS_ADDR_LEN(mode) ((u8)((mode) == ZB_ADDR_64BIT_DEV ? sizeof(addrExt_t) : 2))
 
 /* TRUE when t is for exactly this address. */
 static _attribute_ram_code_ bool transIs(const mac_trans_t *t, u8 mode, const u8 *addr)
@@ -50,7 +47,7 @@ static _attribute_ram_code_ bool transIs(const mac_trans_t *t, u8 mode, const u8
 	if (t->addrMode != mode) {
 		return 0;
 	}
-	for (i = 0; i < addrLen(mode); i++) {
+	for (i = TRANS_ADDR_LEN(mode); i-- != 0;) {
 		if (t->addr[i] != addr[i]) {
 			return 0;
 		}
@@ -146,7 +143,7 @@ u8 mac_indirectAdd(const mac_txFrame_t *f, u8 addrMode, const u8 *addr)
 	memcpy(t->f.frame, f->frame, f->len);
 	t->addrMode = addrMode;
 	memset(t->addr, 0, sizeof t->addr);
-	memcpy(t->addr, addr, addrLen(addrMode));
+	memcpy(t->addr, addr, TRANS_ADDR_LEN(addrMode));
 	t->state = TRANS_WAITING;
 	t->expired = 0;
 	t->remaining = transLifeSeconds();
