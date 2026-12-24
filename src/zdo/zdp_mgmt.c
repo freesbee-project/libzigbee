@@ -26,6 +26,10 @@
 #define LQI_RECORD_LEN         22u
 #define MGMT_RECORDS_PER_FRAME 2u
 
+/* zdp_serve gives a response ZDO_CMD_PAYLOAD_MAX octets. */
+typedef char
+	zdpLqiRoom[(5u + LQI_RECORD_LEN * MGMT_RECORDS_PER_FRAME <= ZDO_CMD_PAYLOAD_MAX) ? 1 : -1];
+
 #define PARENT_ANNCE_MAX          10u /* addresses in one request */
 #define PARENT_ANNCE_RSP_MAX      9u  /* addresses in one response frame */
 #define PARENT_ANNCE_PROC_BASE_MS 1000u
@@ -432,24 +436,21 @@ static u8 pageHead(const aps_data_ind_t *ind, u8 *payload, u8 total)
 	return count;
 }
 
-void zdo_mgmtLqiIndicate(void *buf)
+static u8 lqiRsp(const aps_data_ind_t *ind, const u8 *a, u8 *payload)
 {
-	zb_buf_t *b = (zb_buf_t *)buf;
-	aps_data_ind_t *ind = (aps_data_ind_t *)b->buf;
-	u8 payload[5u + LQI_RECORD_LEN * MGMT_RECORDS_PER_FRAME];
 	u8 count, i;
 
-	if (ind->asduLength < 2u || isBroadcast(ind)) {
-		zb_buf_free(b);
-		return;
-	}
 	count = pageHead(ind, payload, tl_zbNeighborTableNumGet());
 	for (i = 0; i < count; i++) {
 		lqiRecord(payload + 5u + LQI_RECORD_LEN * i,
 			  tl_zbNeighborEntryGetFromIdx((u8)(payload[3] + i)));
 	}
-	respond(ind, payload, (u8)(5u + LQI_RECORD_LEN * count));
-	zb_buf_free(b);
+	return (u8)(5u + LQI_RECORD_LEN * count);
+}
+
+void zdo_mgmtLqiIndicate(void *buf)
+{
+	zdp_serve(buf, 2, lqiRsp);
 }
 
 /* ---- Mgmt_Bind_req (zdo.md 6.10) ----------------------------------------- */
@@ -475,26 +476,23 @@ static u8 bindRecord(u8 *p, const aps_binding_entry_t *e)
 	return (u8)(q - p);
 }
 
-void zdo_mgmtBindIndicate(void *buf)
+static u8 bindTblRsp(const aps_data_ind_t *ind, const u8 *a, u8 *payload)
 {
-	zb_buf_t *b = (zb_buf_t *)buf;
-	aps_data_ind_t *ind = (aps_data_ind_t *)b->buf;
 	const aps_binding_entry_t *tbl;
-	u8 payload[5u + 2u * 21u];
 	u8 count, i, pos;
 
-	if (ind->asduLength < 2u || isBroadcast(ind)) {
-		zb_buf_free(b);
-		return;
-	}
 	count = pageHead(ind, payload, aps_bindingTblEntryNum());
 	tbl = aps_bindingTblEntryGet();
 	pos = 5;
 	for (i = 0; i < count; i++) {
 		pos += bindRecord(payload + pos, &tbl[payload[3] + i]);
 	}
-	respond(ind, payload, pos);
-	zb_buf_free(b);
+	return pos;
+}
+
+void zdo_mgmtBindIndicate(void *buf)
+{
+	zdp_serve(buf, 2, bindTblRsp);
 }
 
 /* ---- Mgmt_Leave_req (zdo.md 6.12) ---------------------------------------- */

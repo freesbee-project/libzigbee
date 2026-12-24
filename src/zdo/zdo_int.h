@@ -27,6 +27,7 @@
 #include "nwk_if.h"
 #include "ss_if.h"
 #include "aps_if.h"
+#include "aps_api.h"
 
 zdo_status_t zbi_nwkRequest(u8 primitive, const void *req, u16 len);
 void zdo_manyToOneStart(void); /* C, does nothing unless a concentrator */
@@ -47,5 +48,9 @@ bool zdo_nwkUpdateScanCnf(void *buf);
 void zdo_parentFailure(void);
 void zdo_parentOk(void);
 void zdo_parentAnnceStart(void);
+
+/* zdp_server.c: the common part of a request that is answered at once. */
+typedef u8 (*zdp_serveFn)(const aps_data_ind_t *ind, const u8 *a, u8 *pdu);
+void zdp_serve(void *buf, u8 minLen, zdp_serveFn fn);
 
 #endif /* ZDO_INT_H */
