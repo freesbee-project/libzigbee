@@ -1,7 +1,8 @@
 /* SOURCES: src/ss/ss_ib.c
  * ROLE: router */
 /* Link key pairs are read from the active NV sector only: the other one keeps
- * what was valid before the last compaction, deleted keys included. */
+ * what was valid before the last compaction, deleted keys included. A router
+ * gets the incoming counter of the record, it keeps none in RAM (ss.md 4.2). */
 #include "zbi.h"
 #include "ss_int.h"
 #include "drv_nv.h"
@@ -52,7 +53,13 @@ int main(void)
 	recs[1].keyAttr = SS_VERIFIED_KEY;
 	memcpy(recs[1].device_address, now, 8);
 
+	recs[1].apsLinkKeyType = SS_UNIQUE_LINK_KEY;
+	recs[1].incomingFrameCounter = 10;
 	CHECK(ss_devKeyPairFind(now, &got) == SUCCESS);
+	CHECK(got.incomingFrameCounter == 10);
+	recs[1].incomingFrameCounter = 20;
+	CHECK(ss_devKeyPairFind(now, &got) == SUCCESS);
+	CHECK(got.incomingFrameCounter == 20);
 	CHECK(ss_devKeyPairFind(old, &got) != SUCCESS);
 	CHECK(ss_devKeyPairInfoGet() == 1);
 	return t_failed != 0;

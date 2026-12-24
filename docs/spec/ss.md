@@ -149,12 +149,14 @@ Stored in `NV_MODULE_KEYPAIR`, item `NV_ITEM_SS_KEY_PAIR`, one record of 36 octe
 | `ss_devKeyPairInfoGet()` | counts the valid records, updates `devKeyPairNum`, returns the count |
 | `ss_nodeMacAddrFromdevKeyPair(start, num, validNum, list)` | skips `start` valid records and copies up to `num` addresses to `list`; `*validNum` is the number copied; returns the total number of valid records. If NV cannot be read: returns 0, `*validNum` = 0 |
 
-**Incoming counters of unique pairs.** Requirements:
+**Incoming counters of unique pairs.** On C, requirements:
 
 - The current value lives in RAM, one per pair. It starts from the value in the record and advances with each accepted frame (4.4.1.2 step 8). `ss_devKeyPairFind` and every freshness check use the RAM value.
 - It is written to NV only together with another change of the same record, never for its own sake (flash wear).
 - Capacity: the SDK headers have no constant of its own for the pair table. The number of pairs is bounded by the address map, `TL_ZB_NWK_ADDR_MAP_NUM` at compile time and `TL_ZB_NWK_ADDR_MAP_SIZE` at run time; the smaller one applies. RAM is reserved for that many counters. A pair beyond the bound is not saved, so that no pair exists whose counter cannot be tracked. A tracked counter must not be displaced to make room.
 - Deleting a pair forgets its counter. A pair saved with a new key starts with the counter given in it.
+
+**Deviation**: R and ED keep no counter in RAM. `ss_devKeyPairFind` and every freshness check use the value of the NV record, which an accepted frame does not advance, so 4.4.1.2 step 8 is not met: a captured frame with a counter not below the stored one is accepted again, any number of times. The value of the record is that of the Confirm-Key that verified the key. Keys under negotiation keep their counter in RAM as before. The bound on the number of pairs stays. Application level replays (ZCL commands) are not detected by APS on these roles.
 
 Known limitation: after a restart the expected counter is the saved one, normally still the value of the moment when the key was verified. Until the first genuine frame of that device has been accepted, any earlier frame captured under the same key is accepted as well; from then on only frames newer than the last accepted one are.
 

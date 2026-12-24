@@ -123,6 +123,7 @@ static ss_pubLinkKeyOpt_e ssPubLinkKs = LINKKEY_MASTER_KEY_EN;
 static bool ssTcCntNotified;
 #endif
 
+#if ZB_COORDINATOR_ROLE
 /* ---- incoming counters of unique pairs, in RAM (ss.md 4.2) ------------ */
 
 /* Parallel arrays: no padding and no flag octet per place. */
@@ -185,6 +186,13 @@ static void pairCtrReset(void)
 {
 	memset(pairUsed, 0, sizeof pairUsed);
 }
+#else
+/* A router and an end device keep no counters in RAM: the freshness check uses
+ * the value of the NV record (ss.md 4.2). */
+#define pairCtrAdd(addr, counter) ((void)0)
+#define pairCtrForget(addr)       ((void)0)
+#define pairCtrReset()            ((void)0)
+#endif
 
 /* ---- key pair records in NV (ss.md 4.2) -------------------------------- */
 
@@ -213,6 +221,7 @@ static bool kpNext(u8 *sect, u16 *idx, ss_dev_pair_set_t *rec)
 	return FALSE;
 }
 
+#if ZB_COORDINATOR_ROLE
 /* Position of the first valid record of addr with the given type. */
 static bool kpPosOf(const u8 *addr, u8 wantType, u8 *sect, u16 *idx, ss_dev_pair_set_t *rec)
 {
@@ -228,6 +237,7 @@ static bool kpPosOf(const u8 *addr, u8 wantType, u8 *sect, u16 *idx, ss_dev_pair
 	}
 	return FALSE;
 }
+#endif
 
 static void ssNvPairsClear(void)
 {
@@ -437,9 +447,11 @@ u8 ss_devKeyPairFind(addrExt_t extAddr, ss_dev_pair_set_t *keyPair)
 	if (bestRank < 0) {
 		return NV_ITEM_NOT_FOUND;
 	}
+#if ZB_COORDINATOR_ROLE
 	if (keyPair->apsLinkKeyType == SS_UNIQUE_LINK_KEY) {
 		keyPair->incomingFrameCounter = ss_pairCounterGet(addr);
 	}
+#endif
 	return NV_SUCC;
 }
 
@@ -520,6 +532,7 @@ u16 ss_nodeMacAddrFromdevKeyPair(u16 start_idx, u8 num, u8 *validNum, addrExt_t 
 
 /* Incoming counter of the unique pair of addr: RAM value, or the value of the
  * stored record when the pair is not yet tracked. */
+#if ZB_COORDINATOR_ROLE
 u32 ss_pairCounterGet(const u8 *addr)
 {
 	u8 p = pairCtrFind(addr);
@@ -541,6 +554,7 @@ void ss_pairCounterSet(const u8 *addr, u32 value)
 {
 	pairCtrAdd(addr, value);
 }
+#endif
 
 /* Key for an outgoing frame to partner (ss.md 6.3). */
 bool ss_linkKeyFor(const u8 *partner, u8 *key, bool *unique)

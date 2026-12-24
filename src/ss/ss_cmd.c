@@ -459,7 +459,8 @@ static void cmdConfirmKey(const ss_apsCmdInd_t *ind)
 			return;
 		}
 		kp.keyAttr = SS_VERIFIED_KEY;
-		kp.incomingFrameCounter = ss_pairCounterGet(ss_ib.trust_center_address);
+		/* The counter of kp is that of this command, verified with the key:
+		 * it stays the floor of the freshness check (ss.md 4.2). */
 		ss_devKeyPairDelete(kp.device_address);
 		ss_devKeyPairSave(&kp);
 	}

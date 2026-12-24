@@ -513,9 +513,11 @@ bool ss_apsUnsecure(u8 *apdu, u8 hdrLen, u8 *len, u16 srcShort, u8 *auxLen, ss_a
 			goto replayed;
 		}
 		if (r == APS_TRY_OK) {
+#if ZB_COORDINATOR_ROLE
 			if (uniq) {
 				ss_pairCounterSet(rx.srcExt, rx.counter + 1);
 			}
+#endif
 			return TRUE;
 		}
 		/* A verified key of this pair is the only one for the source:

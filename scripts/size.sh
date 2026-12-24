@@ -6,8 +6,8 @@
 # gain.
 set -eu
 
-IMAGE_LIMIT=191576 # bytes of sampleLight-new.bin
-BSS_LIMIT=26092    # bytes of .bss of its ELF
+IMAGE_LIMIT=191112 # bytes of sampleLight-new.bin
+BSS_LIMIT=24540    # bytes of .bss of its ELF
 RAMCODE_LIMIT=5808 # bytes of .ram_code, which occupies SRAM too
 
 tc=$1
