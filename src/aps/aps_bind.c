@@ -94,8 +94,9 @@ static void bindRemoveAt(u8 i, u8 count)
 /* ---- NWK address marks (aps.md 10.3) -------------------------------------- */
 
 /* Recomputes the mark and the stored mask of an extended address from the
- * table. The mask keeps entries 0..15; the mark also counts the others. */
-static void nwkMarkUpdate(const u8 *ext)
+ * table. The mask keeps entries 0..15; the mark also counts the others. With
+ * gone, no binding names the address any more and the NWK record is deleted. */
+static void nwkMarkUpdate(const u8 *ext, bool gone)
 {
 	zb_addrForBind_t rec;
 	u8 i, n = bindSize();
@@ -104,35 +105,25 @@ static void nwkMarkUpdate(const u8 *ext)
 
 	memset(&rec, 0, sizeof rec);
 	memcpy(rec.dstExtAddr, ext, EXT_ADDR_LEN);
-	for (i = 0; i < n; i++) {
-		const aps_binding_entry_t *e = &g_apsBindingTbl[i];
+	if (gone) {
+		(void)nwk_bindAddrInfoDelete(&rec);
+	} else {
+		for (i = 0; i < n; i++) {
+			const aps_binding_entry_t *e = &g_apsBindingTbl[i];
 
-		if (!e->used || !entryIsLong(e) ||
-		    memcmp(e->dstExtAddrInfo.extAddr, ext, EXT_ADDR_LEN) != 0) {
-			continue;
+			if (!e->used || !entryIsLong(e) ||
+			    memcmp(e->dstExtAddrInfo.extAddr, ext, EXT_ADDR_LEN) != 0) {
+				continue;
+			}
+			any = TRUE;
+			if (i < BIND_MASK_BITS) {
+				rec.mask_dstTable |= (u16)(1u << i);
+			}
 		}
-		any = TRUE;
-		if (i < BIND_MASK_BITS) {
-			rec.mask_dstTable |= (u16)(1u << i);
-		}
+		(void)nwk_bindAddrInfoUpdate(&rec);
 	}
-	(void)nwk_bindAddrInfoUpdate(&rec);
 	if (tl_idxByExtAddr(&idx, (u8 *)ext) == 0) {
 		tl_addrMappingForBind(any, idx);
-	}
-}
-
-/* No binding names the extended address any more. */
-static void nwkUnmarkExt(const u8 *ext)
-{
-	zb_addrForBind_t rec;
-	u16 idx;
-
-	memset(&rec, 0, sizeof rec);
-	memcpy(rec.dstExtAddr, ext, EXT_ADDR_LEN);
-	(void)nwk_bindAddrInfoDelete(&rec);
-	if (tl_idxByExtAddr(&idx, (u8 *)ext) == 0) {
-		tl_addrMappingForBind(0, idx);
 	}
 }
 
@@ -299,7 +290,7 @@ void aps_userBindingTblRestore(void *oldTbl, u16 tblSize, u16 eleNum)
 	/* The address records follow the converted table. */
 	for (i = 0; i < bindSize(); i++) {
 		if (g_apsBindingTbl[i].used && entryIsLong(&g_apsBindingTbl[i])) {
-			nwkMarkUpdate(g_apsBindingTbl[i].dstExtAddrInfo.extAddr);
+			nwkMarkUpdate(g_apsBindingTbl[i].dstExtAddrInfo.extAddr, FALSE);
 		}
 	}
 }
@@ -407,7 +398,7 @@ aps_status_t aps_me_bind_req(aps_me_bind_req_t *amr)
 	}
 	g_apsBindingTbl[used] = cand;
 	if (entryIsLong(&cand)) {
-		nwkMarkUpdate(cand.dstExtAddrInfo.extAddr);
+		nwkMarkUpdate(cand.dstExtAddrInfo.extAddr, FALSE);
 	}
 	bindChanged();
 	return APS_STATUS_SUCCESS;
@@ -425,7 +416,7 @@ aps_status_t aps_me_unbind_req(aps_me_unbind_req_t *amr)
 	}
 	bindRemoveAt(i, count);
 	if (entryIsLong(&key)) {
-		nwkMarkUpdate(key.dstExtAddrInfo.extAddr);
+		nwkMarkUpdate(key.dstExtAddrInfo.extAddr, FALSE);
 	}
 	bindChanged();
 	return APS_STATUS_SUCCESS;
@@ -506,7 +497,7 @@ void aps_bindingTblEntryDelByDstExtAddr(addrExt_t extAddr)
 		i++;
 	}
 	if (changed) {
-		nwkUnmarkExt(key);
+		nwkMarkUpdate(key, TRUE);
 		bindChanged();
 	}
 }
@@ -517,7 +508,7 @@ void aps_bindingTab_clear(void)
 
 	for (i = 0; i < n; i++) {
 		if (g_apsBindingTbl[i].used && entryIsLong(&g_apsBindingTbl[i])) {
-			nwkUnmarkExt(g_apsBindingTbl[i].dstExtAddrInfo.extAddr);
+			nwkMarkUpdate(g_apsBindingTbl[i].dstExtAddrInfo.extAddr, TRUE);
 		}
 	}
 	memset(g_apsBindingTbl, 0, (u16)n * BIND_REC_SIZE);
