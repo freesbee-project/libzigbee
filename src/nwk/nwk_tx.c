@@ -222,13 +222,30 @@ void nwk_unicastSend(nwk_frame_t *f, bool relayed, u16 macSrc)
 
 /* ---- transmission ------------------------------------------------------ */
 
+/* TRUE when a unicast to macDst waits in the MAC until it is polled: the
+ * caller asked for that, or the destination is a sleepy child. An end device
+ * has no children. */
+static bool txIndirect(const nwk_frame_t *f, u16 macDst)
+{
+#if ZB_ED_ROLE
+	(void)f;
+	(void)macDst;
+	return FALSE;
+#else
+	const tl_zb_normal_neighbor_entry_t *child = nwk_childGet(macDst);
+
+	return (f->flags & NWK_TXF_INDIRECT) || (child != NULL && !child->rxOnWhileIdle);
+#endif
+}
+
 void nwk_frameTransmit(nwk_frame_t *f, u16 macDst)
 {
 	nwk_hdr_t h;
 	zb_mscp_data_req_t req;
+#if !ZB_ED_ROLE
 	u8 relayCopy[2 * NWK_MAX_SOURCE_ROUTE];
+#endif
 	bool secure = (f->flags & NWK_TXF_SECURE) != 0;
-	tl_zb_normal_neighbor_entry_t *child;
 	u8 total, base, *frame;
 	u16 frameLen;
 
@@ -266,19 +283,20 @@ void nwk_frameTransmit(nwk_frame_t *f, u16 macDst)
 		return;
 	}
 
+#if !ZB_ED_ROLE
 	/* The header is written over the old one of a relayed frame, which the
-	 * relay list points into: copy the list first. */
+	 * relay list points into: copy the list first. An end device neither
+	 * relays nor source routes. */
 	if (h.srcRouteSubframe.relayCnt) {
 		memcpy(relayCopy, h.srcRouteSubframe.relayList, 2 * h.srcRouteSubframe.relayCnt);
 		h.srcRouteSubframe.relayList = relayCopy;
 	}
+#endif
 	nwkHdrBuilder(frame, &h);
 	if (secure && !ss_nwkSecure(frame, base, f->len)) {
 		txFail(f, macDst, NWK_STATUS_DECRYPT_ERROR);
 		return;
 	}
-
-	child = (macDst != MAC_SHORT_ADDR_BROADCAST) ? nwk_childGet(macDst) : NULL;
 
 	memset(&req, 0, sizeof req);
 	req.dstPanId = NIB_PAN_ID();
@@ -291,7 +309,7 @@ void nwk_frameTransmit(nwk_frame_t *f, u16 macDst)
 	req.msdu = frame;
 	if (macDst != MAC_SHORT_ADDR_BROADCAST) {
 		req.txOptions = MAC_TX_OPTION_ACKNOWLEDGED_BIT;
-		if ((f->flags & NWK_TXF_INDIRECT) || (child && !child->rxOnWhileIdle)) {
+		if (txIndirect(f, macDst)) {
 			req.txOptions |= MAC_TX_OPTION_INDIRECT_TRANSMISSION_BIT;
 		}
 	}
