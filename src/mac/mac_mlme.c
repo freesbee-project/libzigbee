@@ -30,12 +30,13 @@ u8 mac_indirectAdd(const mac_txFrame_t *f, u8 addrMode, const u8 *addr);
 #endif
 
 /* One base superframe is 15.36 ms: 960 symbols of 16 us. */
-#define MLME_BASE_SF_US   15360u
-#define MLME_POST_SLOTS   4
+#define MLME_BASE_SF_US      15360u
+#define MLME_POST_SLOTS      4
 /* A scan request that finds the command buffer busy is tried again: 100 ms in all,
  * longer than a frame with all its retries. */
-#define SCAN_REQ_RETRY_MS 5u
-#define SCAN_REQ_TRIES    20u
+#define SCAN_REQ_RETRY_MS    5u
+#define SCAN_REQ_TRIES       20u
+#define SCAN_SWITCH_RETRY_MS 1u
 
 /* ---- module state -------------------------------------------------------- */
 
@@ -75,7 +76,8 @@ typedef struct {
 	u8 beacons;
 	u8 found; /* orphan scan: valid realignment seen */
 	u8 dwellDone;
-	u8 reqPending; /* the request of this channel is not queued yet */
+	u8 reqPending;    /* the request of this channel is not queued yet */
+	u8 switchPending; /* the next channel waits for a frame on the air */
 	u8 reqTries;
 } mac_scan_t;
 
@@ -400,6 +402,13 @@ static void scanNext(void)
 	u8 ch;
 	u32 bit;
 
+	/* The channel is not changed under a frame and its acknowledgement. */
+	if (mac_txInFlight()) {
+		g_scan.switchPending = 1;
+		timerStart(&g_scanTimer, SCAN_SWITCH_RETRY_MS);
+		return;
+	}
+	g_scan.switchPending = 0;
 	if (g_scan.remain == 0) {
 		scanFinish();
 		return;
@@ -429,6 +438,10 @@ static void scanDwellEnd(void)
 {
 	u8 e;
 
+	if (g_scan.switchPending) {
+		scanNext();
+		return;
+	}
 	if (g_scan.reqPending) {
 		scanAsk();
 		return;
@@ -479,6 +492,7 @@ void mac_scanReq(zb_buf_t *buf)
 	g_scan.found = 0;
 	g_scan.dwellDone = 0;
 	g_scan.reqPending = 0;
+	g_scan.switchPending = 0;
 	g_scan.prevChannel = g_zbMacCtx.curChannel;
 
 	if (type == ED_SCAN) {

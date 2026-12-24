@@ -27,11 +27,11 @@
 #ifndef MAC_TX_IRQ_GUARD_US
 #define MAC_TX_IRQ_GUARD_US 10000
 #endif
-#define MAC_TX_ACK_WAIT_US     2000  /* after the transmit interrupt (mac.md 5.3) */
+#define MAC_TX_ACK_WAIT_US   2000 /* after the transmit interrupt (mac.md 5.3) */
 /* After an aborted frame, the next one waits this long: the radio may still
  * raise the transmit interrupt of the aborted frame, which lasts at most
  * 296 symbols (4.7 ms) from its start. */
-#define MAC_TX_LATE_GUARD_US   6000
+#define MAC_TX_LATE_GUARD_US 6000
 
 /* Why an attempt failed. */
 enum {
@@ -233,6 +233,11 @@ bool mac_txBusy(void)
 	return s_state != MAC_TX_IDLE || s_txHead != s_txTail;
 }
 
+bool mac_txInFlight(void)
+{
+	return s_state != MAC_TX_IDLE;
+}
+
 u8 mac_getTrxState(void)
 {
 	return (u8)s_state;
@@ -257,6 +262,34 @@ void mac_rxStateUpdate(void)
 	drv_restore_irq(r);
 }
 
+/* A scan owns the channel (802.15.4 7.5.2.1): only the frames of the MAC's own
+ * buffer go out, the request of the scan among them; the rest waits. Moves the
+ * first such frame to the head. FALSE: there is none. */
+static bool mac_txPickOwn(void)
+{
+	u32 r = drv_disable_irq();
+	bool found = FALSE;
+	u8 i;
+
+	for (i = s_txHead; i != s_txTail; i++) {
+		if (g_txQueue[i & (MAC_TX_QUEUE_SIZE - 1)].buf == g_zbMacCtx.txRawDataBuf) {
+			found = TRUE;
+			break;
+		}
+	}
+	if (found) {
+		mac_genFrame_t own = g_txQueue[i & (MAC_TX_QUEUE_SIZE - 1)];
+
+		for (; i != s_txHead; i--) {
+			g_txQueue[i & (MAC_TX_QUEUE_SIZE - 1)] =
+				g_txQueue[(u8)(i - 1) & (MAC_TX_QUEUE_SIZE - 1)];
+		}
+		g_txQueue[s_txHead & (MAC_TX_QUEUE_SIZE - 1)] = own;
+	}
+	drv_restore_irq(r);
+	return found;
+}
+
 /* Starts the frame at the head of the queue, unless one is in progress, the
  * queue is empty, a post-poll window is open or a late transmit interrupt may
  * still come. arg is ignored. */
@@ -273,6 +306,9 @@ void mac_trigger_tx(void *arg)
 			return;
 		}
 		s_abortGuard = FALSE;
+	}
+	if (mac_mlmeScanning() && !mac_txPickOwn()) {
+		return;
 	}
 
 	e = &g_txQueue[s_txHead & (MAC_TX_QUEUE_SIZE - 1)];
@@ -337,7 +373,10 @@ u8 mac_txEnqueue(const mac_txFrame_t *f)
 	}
 
 	r = drv_disable_irq();
-	if ((u8)(s_txTail - s_txHead) >= MAC_TX_QUEUE_SIZE) {
+	/* One entry stays free for the MAC's own buffer, so that a scan can send
+	 * its request while other frames wait for it to end. */
+	if ((u8)(s_txTail - s_txHead) >=
+	    (f->frame == g_zbMacCtx.txRawDataBuf ? MAC_TX_QUEUE_SIZE : MAC_TX_QUEUE_SIZE - 1)) {
 		st = MAC_STA_NO_RESOURCES;
 	} else {
 		e = &g_txQueue[s_txTail & (MAC_TX_QUEUE_SIZE - 1)];

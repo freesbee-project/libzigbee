@@ -102,7 +102,8 @@ u8 mac_txEnqueue(const mac_txFrame_t *f);
 /* Completion, in main context, implemented by mac.c which dispatches by
  * kind. status: mac.md 5.3. rssi: of the acknowledgement or -110. */
 void mac_txDone(const mac_txFrame_t *f, u8 status, s8 rssi);
-bool mac_txBusy(void); /* a frame in progress or the queue not empty */
+bool mac_txBusy(void);     /* a frame in progress or the queue not empty */
+bool mac_txInFlight(void); /* a frame taken from the queue is not complete */
 void mac_txInit(void);
 void mac_txPoll(void); /* due timeouts; called from tl_zbMacTaskProc */
 /* Interrupt context, from the receive interrupt. */
