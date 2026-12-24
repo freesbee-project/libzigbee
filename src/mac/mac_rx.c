@@ -125,9 +125,9 @@ static void mac_rxTask(void *arg)
 
 	if (rx.hdr.dstMode == ZB_ADDR_16BIT_DEV_OR_BROADCAST) {
 		if (rx.hdr.dst.shortAddr == 0xffffu) {
-			g_sysDiags.macRxBcast++;
+			ZBI_DIAG(macRxBcast);
 		} else {
-			g_sysDiags.macRxUcast++;
+			ZBI_DIAG(macRxUcast);
 		}
 	}
 

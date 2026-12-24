@@ -211,17 +211,17 @@ static void mac_txAttemptFailed(void)
 	if (s_tx.retry < g_zbMacPib.frameRetryNum) {
 		s_tx.retry++;
 		if (fail == MAC_TXF_NOACK) {
-			g_sysDiags.macTxUcastRetry++;
+			ZBI_DIAG(macTxUcastRetry);
 		}
 		mac_txAttemptStart();
 		return;
 	}
 
 	if (fail == MAC_TXF_NOACK) {
-		g_sysDiags.macTxUcastFail++;
+		ZBI_DIAG(macTxUcastFail);
 		fail = MAC_STA_NO_ACK;
 	} else {
-		g_sysDiags.macTxCcaFail++;
+		ZBI_DIAG(macTxCcaFail);
 		fail = MAC_STA_CHANNEL_ACCESS_FAILURE;
 	}
 	mac_txComplete(fail, -110);
@@ -358,7 +358,7 @@ void mac_txPoll(void)
 
 	switch (s_tx.state) {
 	case MAC_TX_TIME_OUT:
-		g_sysDiags.macTxIrqTimeoutCnt++;
+		ZBI_DIAG(macTxIrqTimeoutCnt);
 		rf_setTrxState(RF_STATE_RX);
 		s_tx.abortTick = clock_time();
 		s_tx.abortGuard = TRUE;

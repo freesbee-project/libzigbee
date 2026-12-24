@@ -240,7 +240,7 @@ tl_zb_normal_neighbor_entry_t *tl_zbNeighborTableUpdate(tl_zb_normal_neighbor_en
 				return NULL;
 			}
 			if (nbStale(victim)) {
-				g_sysDiags.neighborStale++;
+				ZBI_DIAG(neighborStale);
 			}
 			tl_zbNeighborTableDelete(victim);
 			dst = nbTake();
@@ -250,7 +250,7 @@ tl_zb_normal_neighbor_entry_t *tl_zbNeighborTableUpdate(tl_zb_normal_neighbor_en
 		}
 		dst->activeNext = g_zb_neighborTbl.activeHead;
 		g_zb_neighborTbl.activeHead = dst;
-		g_sysDiags.neighborAdded++;
+		ZBI_DIAG(neighborAdded);
 	}
 
 	rec = *entry;
@@ -274,7 +274,7 @@ void tl_zbNeighborTableDelete(tl_zb_normal_neighbor_entry_t *entry)
 	if (!(nbAddrIdxOk(idx) && g_nwkAddrMap.addrMap[idx].bind)) {
 		tl_zbNwkAddrMapDelete(idx);
 	}
-	g_sysDiags.neighborRemoved++;
+	ZBI_DIAG(neighborRemoved);
 	nbRecount();
 }
 

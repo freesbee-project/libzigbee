@@ -156,9 +156,9 @@ void tl_zbMacMcpsDataRequestProc(void *arg)
 
 	if (h.dstMode == ZB_ADDR_16BIT_DEV_OR_BROADCAST) {
 		if (bcast) {
-			g_sysDiags.macTxBcast++;
+			ZBI_DIAG(macTxBcast);
 		} else {
-			g_sysDiags.macTxUcast++;
+			ZBI_DIAG(macTxUcast);
 		}
 	}
 
@@ -543,9 +543,9 @@ void mac_rxData(mac_rxFrame_t *rx)
 
 	if (h->dstMode == ZB_ADDR_16BIT_DEV_OR_BROADCAST) {
 		if (h->dst.shortAddr == MAC_SHORT_ADDR_BROADCAST) {
-			g_sysDiags.macRxBcast++;
+			ZBI_DIAG(macRxBcast);
 		} else {
-			g_sysDiags.macRxUcast++;
+			ZBI_DIAG(macRxUcast);
 		}
 	}
 	pending = (h->fcf & MAC_FCF_PENDING) != 0 && !g_zbMacPib.rxOnWhenIdle;

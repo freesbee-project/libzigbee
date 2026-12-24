@@ -193,7 +193,7 @@ void nwk_linkStatusCmd(nwk_rx_t *rx, const nwkCmd_t *cmd)
 
 	/* The count fixes the length (nwk-frames.md 3.9). */
 	if (rx->payloadLen != LNK_CMD_OVERHEAD + LNK_ENTRY_LEN * n) {
-		g_sysDiags.packetValidateDropCount++;
+		ZBI_DIAG(packetValidateDropCount);
 		zb_buf_free(rx->buf);
 		return;
 	}

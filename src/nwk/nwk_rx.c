@@ -20,7 +20,7 @@
 static void rxDrop(zb_buf_t *buf, bool malformed)
 {
 	if (malformed) {
-		g_sysDiags.packetValidateDropCount++;
+		ZBI_DIAG(packetValidateDropCount);
 	}
 	zb_buf_free(buf);
 }

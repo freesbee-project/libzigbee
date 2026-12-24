@@ -24,3 +24,21 @@ u8 *zbi_put32(u8 *p, u32 v)
 {
 	return zbi_put16(zbi_put16(p, (u16)v), (u16)(v >> 16));
 }
+
+void zbi_inc16(void *counter)
+{
+	u16 v;
+
+	memcpy(&v, counter, sizeof v);
+	v++;
+	memcpy(counter, &v, sizeof v);
+}
+
+void zbi_inc32(void *counter)
+{
+	u32 v;
+
+	memcpy(&v, counter, sizeof v);
+	v++;
+	memcpy(counter, &v, sizeof v);
+}

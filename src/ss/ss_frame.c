@@ -236,7 +236,7 @@ bool ss_nwkUnsecure(zb_buf_t *buf, u8 *frame, u8 hdrLen, u8 *len, u16 macSrc)
 		goto stale;
 	}
 	if (!nwkSlotFor(seq, &slot)) {
-		g_sysDiags.nwkDecryptFailures++;
+		ZBI_DIAG(nwkDecryptFailures);
 		/* A key that was broadcast and not adopted on purpose is now in
 		 * use: rejoin the Trust Center (ss.md 8.1). */
 		ss_nwkKeyRotationSeen();
@@ -309,14 +309,14 @@ bool ss_nwkUnsecure(zb_buf_t *buf, u8 *frame, u8 hdrLen, u8 *len, u16 macSrc)
 	return TRUE;
 
 stale:
-	g_sysDiags.nwkFCFailure++;
+	ZBI_DIAG(nwkFCFailure);
 	if (e != NULL) {
 		e->frameCounterFailCnt++;
 	}
 	nwkStatusInd(macSrc, NWK_COMMAND_STATUS_BAD_FRAME_COUNTER);
 	goto drop;
 undecryptable:
-	g_sysDiags.nwkDecryptFailures++;
+	ZBI_DIAG(nwkDecryptFailures);
 drop:
 	zb_buf_free(buf);
 	return FALSE;
@@ -487,7 +487,7 @@ bool ss_apsUnsecure(u8 *apdu, u8 hdrLen, u8 *len, u16 srcShort, u8 *auxLen, ss_a
 	/* A unique TC link key admits only devices with a unique pair. */
 	if (ss_ib.tcLinkKeyType == SS_UNIQUE_LINK_KEY &&
 	    !(havePair && pair.apsLinkKeyType == SS_UNIQUE_LINK_KEY)) {
-		g_sysDiags.apsUnauthorizedKey++;
+		ZBI_DIAG(apsUnauthorizedKey);
 		return FALSE;
 	}
 #else
@@ -579,9 +579,9 @@ bool ss_apsUnsecure(u8 *apdu, u8 hdrLen, u8 *len, u16 srcShort, u8 *auxLen, ss_a
 #endif
 
 undecryptable:
-	g_sysDiags.apsDecryptFailures++;
+	ZBI_DIAG(apsDecryptFailures);
 	return FALSE;
 replayed:
-	g_sysDiags.apsFCFailure++;
+	ZBI_DIAG(apsFCFailure);
 	return FALSE;
 }

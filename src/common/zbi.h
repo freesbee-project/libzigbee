@@ -35,6 +35,14 @@ u32 zbi_get32(const u8 *p);
 u8 *zbi_put16(u8 *p, u16 v); /* both return the octet after the value */
 u8 *zbi_put32(u8 *p, u32 v);
 
+/* Increment of a diagnostics counter. The counters are members of a packed
+ * object of the application: one call costs less than the access in place.
+ * Not for RAM code. */
+void zbi_inc16(void *counter);
+void zbi_inc32(void *counter);
+#define ZBI_DIAG(m)                                                                                \
+	(sizeof g_sysDiags.m == sizeof(u16) ? zbi_inc16(&g_sysDiags.m) : zbi_inc32(&g_sysDiags.m))
+
 /* One-second service (common.md 5). */
 void zbi_secondClockStart(void); /* idempotent; os_init calls it */
 u32 zbi_uptimeSeconds(void);     /* saturating */

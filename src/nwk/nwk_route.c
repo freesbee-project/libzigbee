@@ -1035,7 +1035,7 @@ u16 nwk_routeNextHop(nwk_frame_t *f, bool relayed, u16 macSrc)
 	tl_zb_normal_neighbor_entry_t *e;
 
 	if (relayed) {
-		g_sysDiags.relayedUcast++;
+		ZBI_DIAG(relayedUcast);
 		if (isRouteRecordFrame(f) && !rrecAppend(f)) {
 			return ZBI_ADDR_NONE;
 		}
