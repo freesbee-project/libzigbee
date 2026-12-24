@@ -422,8 +422,7 @@ _attribute_ram_code_ void mac_txAckReceived(u8 seq, bool pending, s8 rssi)
 {
 	u32 r = drv_disable_irq();
 
-	if (s_tx.state == MAC_TX_WAIT_ACK && seq == s_tx.seq &&
-	    !clock_time_exceed(s_tx.txDone, MAC_TX_ACK_WAIT_US)) {
+	if (mac_txAckAwaited() && seq == s_tx.seq) {
 		s_tx.status = pending ? MAC_STA_FRAME_PENDING : MAC_SUCCESS;
 		s_tx.rssi = rssi;
 		s_tx.state = MAC_TX_DONE;

@@ -138,10 +138,16 @@ u8 aes_ccmEncTran(u8 M, u8 *key, u8 *iv, u8 *mStr, u16 mStrLen, u8 *aStr, u8 aSt
 	return 0;
 }
 
+#ifdef __tc32__
+/* Counter mode is its own inverse: one body under both names. */
+u8 aes_ccmDecTran(u8 micLen, u8 *key, u8 *iv, u8 *mStr, u16 mStrLen, u8 *aStr, u8 aStrLen, u8 *mic)
+	__attribute__((alias("aes_ccmEncTran")));
+#else
 u8 aes_ccmDecTran(u8 micLen, u8 *key, u8 *iv, u8 *mStr, u16 mStrLen, u8 *aStr, u8 aStrLen, u8 *mic)
 {
 	return aes_ccmEncTran(micLen, key, iv, mStr, mStrLen, aStr, aStrLen, mic);
 }
+#endif
 
 u8 aes_ccmDecAuthTran(u8 micLen, u8 *key, u8 *iv, u8 *mStr, u16 mStrLen, u8 *aStr, u8 aStrLen,
 		      u8 *mic)
