@@ -333,7 +333,13 @@ void zdo_nlmeLeaveInd(void *buf)
 		u16 shortAddr = 0;
 		u16 idx = 0;
 
-		if (!ind.rejoin && tl_zbShortAddrByExtAddr(&shortAddr, ext, &idx) == 0) {
+		/* NWK reports the leave of any neighbour; the Trust Center is told
+		 * of a child only (R22 4.6.3.6). */
+		const tl_zb_normal_neighbor_entry_t *e = nwk_neTblGetByExtAddr(ext);
+		bool child = e != NULL && (e->relationship == NEIGHBOR_IS_CHILD ||
+					   e->relationship == NEIGHBOR_IS_UNAUTH_CHILD);
+
+		if (child && !ind.rejoin && tl_zbShortAddrByExtAddr(&shortAddr, ext, &idx) == 0) {
 			ss_childLeft(ext, shortAddr);
 		}
 	}
