@@ -140,19 +140,6 @@ buf_sts_t ev_buf_free(u8 *p)
 	return BUFFER_SUCC;
 }
 
-u8 aps_hdrBuild(u8 *p, const aps_hdr_t *h)
-{
-	p[0] = h->fc;
-	p[1] = h->dstEp;
-	zbi_put16(p + 2, h->cluster);
-	zbi_put16(p + 4, h->profile);
-	p[6] = h->srcEp;
-	p[7] = h->counter;
-	p[8] = h->extFc;
-	p[9] = h->block;
-	return 10;
-}
-
 bool ss_apsSecure(u8 *apdu, u8 hdrLen, u8 payloadLen, const addrExt_t dst, u8 keyId, bool extNonce)
 {
 	if (w_noSecure) {
