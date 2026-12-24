@@ -677,7 +677,9 @@ void nwk_routeReplyCmd(nwk_rx_t *rx, const nwkCmd_t *cmd)
 	if (e == NULL) {
 		goto drop;
 	}
-	total = costSum(cmd->rrep.pathCost, nwk_linkCost(e));
+	/* The sender has added the cost of the link to us: every link is
+	 * counted once (R22 3.6.3.5.3). */
+	total = cmd->rrep.pathCost;
 
 	if (orig == NIB_NETWORK_ADDRESS()) {
 		nwk_routingTabEntry_t *r;
