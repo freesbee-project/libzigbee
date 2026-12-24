@@ -10,9 +10,9 @@ set -eu
 # Per sample: bytes of the .bin, of .bss of its ELF and of .ram_code, which
 # occupies SRAM too.
 LIMITS="
-sampleLight:router:190888:23964:5808
-sampleSwitch:ed:142732:13396:5536
-sampleContactSensor:ed:129292:13460:5536
+sampleLight:router:190776:23964:5808
+sampleSwitch:ed:142620:13396:5536
+sampleContactSensor:ed:129180:13460:5536
 "
 
 tc=$1

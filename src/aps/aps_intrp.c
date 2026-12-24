@@ -36,103 +36,98 @@ static apsdeDataConf_t intrpPending[INTRP_PENDING];
 /* The oldest slot is reused when all are busy. */
 static u8 intrpNext;
 
-static void intrpRemember(const aps_data_req_t *req)
-{
-	u8 i = intrpNext;
-
-	intrpNext = (u8)((intrpNext + 1) % INTRP_PENDING);
-	aps_cnfFill(&intrpPending[i], req);
-	intrpPending[i].status = TRUE;
-	intrpPending[i].dstEndpoint = req->aps_addr.dst_endpoint;
-}
-
 bool aps_interPanConfirm(u8 handle, u8 status)
 {
-	u8 i;
+	apsdeDataConf_t *c;
 
-	for (i = 0; i < INTRP_PENDING; i++) {
-		if (intrpPending[i].status && intrpPending[i].handle == handle) {
-			intrpPending[i].status = FALSE;
-			aps_confirm(&intrpPending[i], status);
+	for (c = intrpPending; c < intrpPending + INTRP_PENDING; c++) {
+		if (c->status && c->handle == handle) {
+			c->status = FALSE;
+			aps_confirm(c, status);
 			return TRUE;
 		}
 	}
 	return FALSE;
 }
 
-/* A request that could not be sent: its confirm goes out at once. */
-static void intrpFail(zb_buf_t *buf, const aps_data_req_t *req, u8 status)
+/* The confirm of a request as AF will see it; status TRUE marks a busy slot.
+ * Internal handles are not confirmed to AF. */
+static void intrpCnfFill(apsdeDataConf_t *cnf, const aps_data_req_t *req)
 {
-	apsdeDataConf_t cnf;
-
-	zb_buf_free(buf);
-	if (req->handle >= 0x40) {
-		return; /* internal handles are not confirmed to AF */
-	}
-	aps_cnfFill(&cnf, req);
-	cnf.dstEndpoint = req->aps_addr.dst_endpoint;
-	aps_confirm(&cnf, status);
+	aps_cnfFill(cnf, req);
+	cnf->status = TRUE;
+	cnf->dstEndpoint = req->aps_addr.dst_endpoint;
 }
 
 void aps_interPanSend(zb_buf_t *buf)
 {
 	aps_data_req_t req;
 	nlde_data_req_t nr;
-	aps_hdr_t h;
-	u8 hl, *nsdu;
-	u8 len;
-	bool group;
+	apsdeDataConf_t cnf;
+	u8 *nsdu, *p;
+	u8 mode, hl, len, status;
 
 	memcpy(&req, buf->buf, sizeof req);
+	mode = req.dst_addr_mode;
+	len = req.asdu_length;
+	hl = mode == APS_SHORT_GROUPADDR_NOEP ? INTRP_HDR_GROUP : INTRP_HDR_UNICAST;
+
+	status = APS_STATUS_INVALID_PARAMETER;
 	if (req.asdu == NULL || req.asdu < buf->buf ||
-	    (u16)(req.asdu - buf->buf) + req.asdu_length > ZB_BUF_SIZE) {
-		intrpFail(buf, &req, APS_STATUS_INVALID_PARAMETER);
-		return;
+	    (u16)(req.asdu - buf->buf) + len > ZB_BUF_SIZE) {
+		goto fail;
 	}
 	/* Binding (0x00 and others) has no inter-PAN form. */
-	if (req.dst_addr_mode != APS_SHORT_GROUPADDR_NOEP &&
-	    req.dst_addr_mode != APS_SHORT_DSTADDR_WITHEP &&
-	    req.dst_addr_mode != APS_LONG_DSTADDR_WITHEP) {
-		intrpFail(buf, &req, APS_STATUS_INVALID_PARAMETER);
-		return;
+	if (mode != APS_SHORT_GROUPADDR_NOEP && mode != APS_SHORT_DSTADDR_WITHEP &&
+	    mode != APS_LONG_DSTADDR_WITHEP) {
+		goto fail;
 	}
-	group = req.dst_addr_mode == APS_SHORT_GROUPADDR_NOEP;
-	hl = group ? INTRP_HDR_GROUP : INTRP_HDR_UNICAST;
-	len = req.asdu_length;
+	status = APS_STATUS_ASDU_TOO_LONG;
 	if ((u16)INTRP_STUB_OFF + 2 + hl + len > ZB_BUF_SIZE) {
-		intrpFail(buf, &req, APS_STATUS_ASDU_TOO_LONG);
-		return;
+		goto fail;
 	}
 
 	/* The ASDU may lie anywhere in the buffer: move it first, then write the
 	 * header in front of it. */
 	nsdu = buf->buf + INTRP_STUB_OFF + 2;
 	memmove(nsdu + hl, req.asdu, len);
-	memset(&h, 0, sizeof h);
-	h.fc = (u8)(APS_FC_INTERPAN | ((group ? APS_DELIVERY_GROUP : APS_DELIVERY_UNICAST) << 2));
-	h.group = req.aps_addr.dst_group_addr;
-	h.cluster = req.cluster_id;
-	h.profile = req.profile_id;
-	(void)aps_hdrBuild(nsdu, &h);
+	nsdu[0] = APS_FC_INTERPAN | (APS_DELIVERY_UNICAST << 2);
+	p = nsdu + 1;
+	if (mode == APS_SHORT_GROUPADDR_NOEP) {
+		nsdu[0] = APS_FC_INTERPAN | (APS_DELIVERY_GROUP << 2);
+		p = zbi_put16(p, req.aps_addr.dst_group_addr);
+	}
+	p = zbi_put16(p, req.cluster_id);
+	(void)zbi_put16(p, req.profile_id);
 
 	memset(&nr, 0, sizeof nr);
 	nr.nsdu = nsdu;
 	nr.nsduLen = (u8)(hl + len);
 	nr.ndsuHandle = req.handle;
-	nr.discoverRoute = 0;
-	if (req.dst_addr_mode == APS_LONG_DSTADDR_WITHEP) {
+	if (mode == APS_LONG_DSTADDR_WITHEP) {
 		nr.addrMode = ZB_ADDR_64BIT_DEV;
 		memcpy(nr.ieeAddr, req.aps_addr.dst_ext_addr, EXT_ADDR_LEN);
 		nr.dstAddr = 0xFFFF;
 	} else {
+		/* The group address and the short address share their place. */
 		nr.addrMode = ZB_ADDR_16BIT_DEV_OR_BROADCAST;
-		nr.dstAddr = group ? req.aps_addr.dst_group_addr : req.aps_addr.dst_short_addr;
+		nr.dstAddr = req.aps_addr.dst_short_addr;
 	}
 	memcpy(buf->buf, &nr, sizeof nr);
 	if (req.handle < 0x40) {
-		intrpRemember(&req);
+		intrpCnfFill(&intrpPending[intrpNext], &req);
+		intrpNext = (u8)((intrpNext + 1) % INTRP_PENDING);
 	}
 	nwk_interPanDataReq(buf, 0xFFFF);
+	return;
+
+fail:
+	/* A request that could not be sent: its confirm goes out at once. */
+	zb_buf_free(buf);
+	if (req.handle < 0x40) {
+		intrpCnfFill(&cnf, &req);
+		aps_confirm(&cnf, status);
+	}
 }
 
 void aps_interPanDataIndCb(void *p)
@@ -141,78 +136,59 @@ void aps_interPanDataIndCb(void *p)
 	zb_mscp_data_ind_t mi;
 	aps_data_ind_t ind;
 	const u8 *f;
-	u8 n, hl, ep = 0;
-	u8 type, delivery;
-	u16 off, aplen, group = 0, cluster, profile, payloadLen;
-	bool isGroup;
+	u8 n, hl, ep, fc;
+	u16 off;
 
 	memcpy(&mi, buf->buf, sizeof mi);
 	if (mi.msdu == NULL || mi.msdu < buf->buf) {
-		zb_buf_free(buf);
-		return;
+		goto drop;
 	}
 	off = (u16)(mi.msdu - buf->buf);
 	n = mi.msduLength;
 	if (off + n > ZB_BUF_SIZE || n <= 2) {
-		zb_buf_free(buf);
-		return;
+		goto drop;
 	}
 	/* The first two octets are the NWK stub; APS starts behind them. */
 	f = mi.msdu + 2;
-	aplen = (u16)(n - 2);
-	type = (u8)APS_FC_TYPE(f[0]);
-	delivery = (u8)APS_FC_DELIVERY(f[0]);
-	if (type != APS_FC_INTERPAN || delivery == 1) {
-		zb_buf_free(buf);
-		return;
+	n = (u8)(n - 2);
+	fc = f[0];
+	if (APS_FC_TYPE(fc) != APS_FC_INTERPAN || APS_FC_DELIVERY(fc) == 1) {
+		goto drop;
 	}
-	isGroup = delivery == APS_DELIVERY_GROUP;
-	hl = isGroup ? INTRP_HDR_GROUP : INTRP_HDR_UNICAST;
-	if (aplen < hl) {
-		zb_buf_free(buf);
-		return;
+	hl = APS_FC_DELIVERY(fc) == APS_DELIVERY_GROUP ? INTRP_HDR_GROUP : INTRP_HDR_UNICAST;
+	if (n < hl) {
+		goto drop;
 	}
-	if (isGroup) {
-		group = zbi_get16(f + 1);
-		cluster = zbi_get16(f + 3);
-		profile = zbi_get16(f + 5);
-	} else {
-		cluster = zbi_get16(f + 1);
-		profile = zbi_get16(f + 3);
+	n = (u8)(n - hl);
+	if (INTRP_RX_OFF + n > ZB_BUF_SIZE) {
+		goto drop;
 	}
-	payloadLen = (u16)(aplen - hl);
-	if (INTRP_RX_OFF + payloadLen > ZB_BUF_SIZE) {
-		zb_buf_free(buf);
-		return;
+
+	memset(&ind, 0, sizeof ind);
+	ind.dst_addr_mode = APS_SHORT_DSTADDR_WITHEP;
+	ind.dst_addr = NIB_NETWORK_ADDRESS();
+	if (hl == INTRP_HDR_GROUP) {
+		ind.dst_addr_mode = APS_SHORT_GROUPADDR_NOEP;
+		ind.dst_addr = zbi_get16(f + 1);
 	}
+	ind.cluster_id = zbi_get16(f + hl - 4);
+	ind.profile_id = zbi_get16(f + hl - 2);
 
 	/* The first registered endpoint whose simple descriptor lists the cluster
 	 * as input or output. */
-	for (ep = 1; ep <= INTRP_EP_MAX; ep++) {
+	for (ep = 1;; ep++) {
 		af_simple_descriptor_t *sd = af_simpleDescGet(ep);
 
-		if (sd != NULL && af_clsuterIdMatched(cluster, sd)) {
+		if (sd != NULL && af_clsuterIdMatched(ind.cluster_id, sd)) {
 			break;
 		}
-	}
-	if (ep > INTRP_EP_MAX) {
-		zb_buf_free(buf);
-		return;
+		if (ep == INTRP_EP_MAX) {
+			goto drop;
+		}
 	}
 
 	aps_interPanPeerPanId = mi.srcPanId;
 
-	/* The ASDU moves behind the indication; the source may overlap it. */
-	memmove(buf->buf + INTRP_RX_OFF, f + hl, payloadLen);
-
-	memset(&ind, 0, sizeof ind);
-	if (isGroup) {
-		ind.dst_addr_mode = APS_SHORT_GROUPADDR_NOEP;
-		ind.dst_addr = group;
-	} else {
-		ind.dst_addr_mode = APS_SHORT_DSTADDR_WITHEP;
-		ind.dst_addr = NIB_NETWORK_ADDRESS();
-	}
 	ind.dst_ep = ep;
 	if (mi.srcAddr.addrMode == ZB_ADDR_64BIT_DEV) {
 		ind.src_addr_mode = APS_LONG_SRCADDR_WITHEP;
@@ -223,13 +199,16 @@ void aps_interPanDataIndCb(void *p)
 		ind.src_short_addr = mi.srcAddr.addr.shortAddr;
 		ind.srcMacAddr = mi.srcAddr.addr.shortAddr;
 	}
-	ind.profile_id = profile;
-	ind.cluster_id = cluster;
-	ind.asduLength = payloadLen;
+	ind.asduLength = n;
 	ind.asdu = buf->buf + INTRP_RX_OFF;
 	ind.rx_tick = mi.timestamp;
 	ind.lqi = mi.mpduLinkQuality;
-	ind.status = 0;
+	/* The ASDU moves behind the indication; the source may overlap it. */
+	memmove(buf->buf + INTRP_RX_OFF, f + hl, n);
 	memcpy(buf->buf, &ind, sizeof ind);
 	tl_zbTaskPost(af_aps_data_entry, buf);
+	return;
+
+drop:
+	zb_buf_free(buf);
 }
