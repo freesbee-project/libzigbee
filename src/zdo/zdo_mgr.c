@@ -71,6 +71,7 @@ static struct {
 static struct {
 	u32 mask;
 	u8 dur;
+	u16 period;    /* seconds between the attempts of a fast phase */
 	u8 fastLeft;   /* attempts left in the fast phase */
 	u32 n;         /* backoff multiplier */
 	u8 k;          /* backoffs done in the current cycle */
@@ -752,15 +753,15 @@ static void rbAttempt(void)
 	}
 	rb.fastLeft--;
 	if (rb.fastLeft > 0) {
-		tmStart(&rbTmr, rbAttemptCb, (u32)rb.dur * 1000u);
+		tmStart(&rbTmr, rbAttemptCb, (u32)rb.period * 1000u);
 		return;
 	}
-	if (rb.dur == 0) {
+	if (rb.period == 0) {
 		/* One attempt only: the backoff wait starts at once. */
 		rbPhaseEnd();
 		return;
 	}
-	tmStart(&rbTmr, rbPhaseCb, (u32)rb.dur * 1000u);
+	tmStart(&rbTmr, rbPhaseCb, (u32)rb.period * 1000u);
 }
 
 /* End of a fast phase: the backoff wait or the end of the procedure. */
@@ -793,7 +794,8 @@ static void rbFastStart(void)
 	u8 times = zdo_af_get_rejoin_times();
 
 	rb.fastLeft = (times == 0) ? 1 : times;
-	if (rb.dur == 0) {
+	rb.period = zdo_af_get_rejoin_duration();
+	if (rb.period == 0) {
 		rb.fastLeft = 1;
 	}
 	rbAttempt();

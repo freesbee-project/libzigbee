@@ -36,6 +36,11 @@ u8 zdo_af_get_rejoin_times(void)
 	return 2;
 }
 
+u16 zdo_af_get_rejoin_duration(void)
+{
+	return 6;
+}
+
 u16 zdo_af_get_rejoin_backoff_time(void)
 {
 	return 30;
@@ -59,6 +64,11 @@ int main(void)
 			break;
 		}
 		t_expire(t_running());
+		/* Attempts are "rejoin duration" apart, whatever the scan
+		 * duration (zdo_api.h). */
+		if (i == 0) {
+			CHECK(t_running() != NULL && t_running()->period == 6000);
+		}
 	}
 	return t_failed != 0;
 }
