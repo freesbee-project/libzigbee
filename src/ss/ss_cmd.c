@@ -629,7 +629,6 @@ u8 zb_apsmeRequestKeyReq(ss_apsmeRequestKeyReq_t *pRequestKeyReq)
 /* Factory-new device with a pre-configured network key (ss.md 4.1). */
 void zb_preConfigNwkKey(u8 *nwkKey, bool enTransKey)
 {
-#if !ZB_COORDINATOR_ROLE
 	if (nwkKey == NULL || !is_device_factory_new()) {
 		return;
 	}
@@ -638,8 +637,4 @@ void zb_preConfigNwkKey(u8 *nwkKey, bool enTransKey)
 	if (!enTransKey) {
 		aps_ib.aps_authenticated = 1;
 	}
-#else
-	(void)nwkKey;
-	(void)enTransKey;
-#endif
 }
