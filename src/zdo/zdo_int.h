@@ -29,6 +29,7 @@
 #include "aps_if.h"
 
 zdo_status_t zbi_nwkRequest(u8 primitive, const void *req, u16 len);
+void zdo_manyToOneStart(void); /* C, does nothing unless a concentrator */
 zdo_status_t localBindUnbind(bool isBinding, const zdo_bind_req_t *pReq);
 u8 zdp_seqNext(void); /* the one ZDP transaction sequence number */
 /* Send a ZDP frame whose payload starts with the sequence number. */

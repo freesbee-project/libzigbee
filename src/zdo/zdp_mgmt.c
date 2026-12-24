@@ -176,24 +176,7 @@ void zdo_deviceAnnounceIndicate(void *buf)
 	nwk_routeForget(req.nwk_addr_local);
 #if ZB_COORDINATOR_ROLE
 	nwk_routeRecordForget(req.nwk_addr_local);
-	if (g_zbNIB.isConcentrator) {
-		/* Same many-to-one start as zdo_mgr.c after formation. */
-		zb_buf_t *m = zb_buf_allocate();
-		nlme_routeDisc_req_t rd;
-
-		if (m != NULL) {
-			memset(&rd, 0, sizeof rd);
-			rd.dstAddr = ZDO_ROUTER_BROADCAST;
-			rd.dstAddrMode = ZB_ADDR_NO_ADDR;
-			rd.radius = g_zbNIB.concentratorRadius;
-			rd.noRouteCache = (NWK_ROUTE_RECORD_TABLE_SIZE == 0);
-			memcpy(m->buf, &rd, sizeof rd);
-			if (tl_zbPrimitivePost(TL_Q_HIGH2NWK, NWK_NLME_ROUTE_DISCOVERY_REQ, m) !=
-			    ZB_RET_OK) {
-				zb_buf_free(m);
-			}
-		}
-	}
+	zdo_manyToOneStart();
 #endif
 
 	if (zdoAppIndCbLst != NULL && zdoAppIndCbLst->zdpDevAnnounceIndCb != NULL) {

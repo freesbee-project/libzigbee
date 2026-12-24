@@ -45,16 +45,11 @@ static u32 ownChannelMask(void)
 #if ZB_COORDINATOR_ROLE
 /* NLME-ROUTE-DISCOVERY.request towards 0xFFFC from a concentrator. The
  * confirm goes to zdo_nlmeRouteDiscCnf. */
-static void manyToOneStart(void)
+void zdo_manyToOneStart(void)
 {
-	zb_buf_t *b;
 	nlme_routeDisc_req_t req;
 
 	if (!g_zbNIB.isConcentrator) {
-		return;
-	}
-	b = zb_buf_allocate();
-	if (b == NULL) {
 		return;
 	}
 	memset(&req, 0, sizeof req);
@@ -62,10 +57,7 @@ static void manyToOneStart(void)
 	req.dstAddrMode = ZB_ADDR_NO_ADDR;
 	req.radius = g_zbNIB.concentratorRadius;
 	req.noRouteCache = (NWK_ROUTE_RECORD_TABLE_SIZE == 0);
-	memcpy(b->buf, &req, sizeof req);
-	if (tl_zbPrimitivePost(TL_Q_HIGH2NWK, NWK_NLME_ROUTE_DISCOVERY_REQ, b) != ZB_RET_OK) {
-		zb_buf_free(b);
-	}
+	(void)zbi_nwkRequest(NWK_NLME_ROUTE_DISCOVERY_REQ, &req, sizeof req);
 }
 #endif
 
@@ -448,12 +440,12 @@ void zdo_nlmeStatusInd(void *buf)
 	case NWK_COMMAND_STATUS_SOURCE_ROUTE_FAILURE:
 		if (g_zbNIB.isConcentrator) {
 			nwk_routeRecordForget(ind.nwkAddr);
-			manyToOneStart();
+			zdo_manyToOneStart();
 		}
 		break;
 	case NWK_COMMAND_STATUS_MANY_TO_ONE_ROUTE_FAILURE:
 		if (g_zbNIB.isConcentrator) {
-			manyToOneStart();
+			zdo_manyToOneStart();
 		}
 		break;
 #endif
