@@ -16,7 +16,8 @@ u8 NWK_NEIGHBORTBL_ADD_LQITHRESHOLD;
 static bool busy = TRUE;
 static int sent;
 
-u8 mac_cmdSend(mac_hdr_t *h, const u8 *payload, u8 len, u8 kind, zb_buf_t *buf)
+u8 mac_cmdSend(u16 fcf, u16 dstPan, u16 srcPan, const addr_t *dst, const u8 *payload, u8 len,
+	       u8 kind, zb_buf_t *buf)
 {
 	if (busy) {
 		return MAC_STA_TX_ACTIVE;

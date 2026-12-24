@@ -485,32 +485,8 @@ void mac_cmdFrameRelease(void)
 	drv_restore_irq(r);
 }
 
-/* A command header. Frame control gives the address modes (mac.md 3.1); dst
- * NULL is the broadcast short address; the source is our own address. The
- * sequence number is left to mac_cmdSend, or set by the caller. */
-void mac_cmdHdr(mac_hdr_t *h, u16 fcf, u16 dstPan, u16 srcPan, const addr_t *dst)
-{
-	memset(h, 0, sizeof(*h));
-	h->fcf = fcf;
-	h->dstMode = (u8)MAC_FCF_DSTMODE(fcf);
-	h->srcMode = (u8)MAC_FCF_SRCMODE(fcf);
-	h->dstPan = dstPan;
-	h->srcPan = srcPan;
-	if (dst == NULL) {
-		h->dst.shortAddr = MAC_SHORT_ADDR_BROADCAST;
-	} else if (dst->addrMode == ZB_ADDR_64BIT_DEV) {
-		memcpy(h->dst.extAddr, dst->addr.extAddr, sizeof(addrExt_t));
-	} else {
-		h->dst.shortAddr = dst->addr.shortAddr;
-	}
-	if (h->srcMode == ZB_ADDR_16BIT_DEV_OR_BROADCAST) {
-		h->src.shortAddr = g_zbMacPib.shortAddress;
-	} else if (h->srcMode == ZB_ADDR_64BIT_DEV) {
-		memcpy(h->src.extAddr, g_zbMacPib.extAddress, sizeof(addrExt_t));
-	}
-}
-
-u8 mac_cmdSend(mac_hdr_t *h, const u8 *payload, u8 len, u8 kind, zb_buf_t *buf)
+u8 mac_cmdSend(u16 fcf, u16 dstPan, u16 srcPan, const addr_t *dst, const u8 *payload, u8 len,
+	       u8 kind, zb_buf_t *buf)
 {
 	u8 *frame = mac_cmdFrameGet();
 	mac_txFrame_t f;
@@ -521,8 +497,9 @@ u8 mac_cmdSend(mac_hdr_t *h, const u8 *payload, u8 len, u8 kind, zb_buf_t *buf)
 		return MAC_STA_TX_ACTIVE;
 	}
 
-	h->seq = (kind == MAC_TXK_BEACON) ? g_zbMacPib.beaconSeqNum : g_zbMacPib.seqNum;
-	hl = mac_hdrBuild(frame, h);
+	hl = mac_hdrWrite(frame, fcf,
+			  (kind == MAC_TXK_BEACON) ? g_zbMacPib.beaconSeqNum : g_zbMacPib.seqNum,
+			  dstPan, srcPan, dst);
 	if ((u16)hl + len > MAC_MAX_FRAME) {
 		mac_cmdFrameRelease();
 		return MAC_STA_FRAME_TOO_LONG;

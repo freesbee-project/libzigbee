@@ -13,7 +13,8 @@ tl_zb_mac_ctx_t g_zbMacCtx;
 
 static int busy = 2, sent;
 
-u8 mac_cmdSend(mac_hdr_t *h, const u8 *payload, u8 len, u8 kind, zb_buf_t *buf)
+u8 mac_cmdSend(u16 fcf, u16 dstPan, u16 srcPan, const addr_t *dst, const u8 *payload, u8 len,
+	       u8 kind, zb_buf_t *buf)
 {
 	if (busy > 0) {
 		busy--;

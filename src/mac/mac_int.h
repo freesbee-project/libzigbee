@@ -16,7 +16,7 @@
  *                  (one TL_Q_NWK2MAC message to mac_*Req / mac_*Rsp, then
  *                  mac_txPoll, mac_dataPoll, mac_mlmePoll), mac_txDone
  *                  (dispatch by kind)
- *   mac_frame.c    mac_hdrParse, mac_hdrBuild, tl_zbMacHdrSize,
+ *   mac_frame.c    mac_hdrParse, mac_hdrWrite, tl_zbMacHdrSize,
  *                  zb_macDataFilter
  *   mac_tx.c       mac_txEnqueue, mac_txBusy, mac_txInit, mac_txPoll,
  *                  mac_txAckReceived, mac_txAckAwaited, mac_rxStateUpdate,
@@ -64,8 +64,9 @@ typedef struct {
 
 /* FALSE when the header does not fit in len octets (len without FCS). */
 bool mac_hdrParse(mac_hdr_t *h, const u8 *frame, u8 len);
-/* Writes the header of h (fcf, seq, addresses); returns its length. */
-u8 mac_hdrBuild(u8 *out, const mac_hdr_t *h);
+/* Writes a header of our own: the address modes come from fcf, the source is
+ * the own address, dst NULL is the broadcast short address. Returns the length. */
+u8 mac_hdrWrite(u8 *out, u16 fcf, u8 seq, u16 dstPan, u16 srcPan, const addr_t *dst);
 
 /* ---- transmission (mac_tx.c) ------------------------------------------- */
 
@@ -116,10 +117,9 @@ void mac_rxStateUpdate(void);
  * (g_zbMacCtx.txRawDataBuf). NULL while occupied. */
 u8 *mac_cmdFrameGet(void);
 void mac_cmdFrameRelease(void);
-/* Header from the PIB for the forms of mac.md 3.3, then queue the frame in
- * the command buffer. h->seq is filled in. */
-void mac_cmdHdr(mac_hdr_t *h, u16 fcf, u16 dstPan, u16 srcPan, const addr_t *dst);
-u8 mac_cmdSend(mac_hdr_t *h, const u8 *payload, u8 len, u8 kind, zb_buf_t *buf);
+/* Builds a command or beacon in the command buffer and queues it. */
+u8 mac_cmdSend(u16 fcf, u16 dstPan, u16 srcPan, const addr_t *dst, const u8 *payload, u8 len,
+	       u8 kind, zb_buf_t *buf);
 
 /* ---- receive (mac_rx.c, mac_data.c, mac_mlme.c) ------------------------ */
 

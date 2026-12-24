@@ -69,18 +69,6 @@ static const u8 *readAddr(tl_zb_addr_t *a, const u8 *p, u8 mode)
 	return p + addrLen(mode);
 }
 
-/* Writes an address of the given mode; returns the octet after it. */
-static u8 *writeAddr(u8 *p, const tl_zb_addr_t *a, u8 mode)
-{
-	if (mode == ZB_ADDR_16BIT_DEV_OR_BROADCAST) {
-		p = zbi_put16(p, a->shortAddr);
-	} else if (mode == ZB_ADDR_64BIT_DEV) {
-		memcpy(p, a->extAddr, MAC_EXT_ADDR_FIELD_LEN);
-		p += MAC_EXT_ADDR_FIELD_LEN;
-	}
-	return p;
-}
-
 bool mac_hdrParse(mac_hdr_t *h, const u8 *frame, u8 len)
 {
 	u16 fcf;
@@ -132,40 +120,32 @@ bool mac_hdrParse(mac_hdr_t *h, const u8 *frame, u8 len)
 	return TRUE;
 }
 
-u8 mac_hdrBuild(u8 *out, const mac_hdr_t *h)
+u8 mac_hdrWrite(u8 *out, u16 fcf, u8 seq, u16 dstPan, u16 srcPan, const addr_t *dst)
 {
-	u8 dstMode = h->dstMode;
-	u8 srcMode = h->srcMode;
-	u16 fcf;
-	bool compressed;
-	u8 *p;
+	u8 dstMode = MAC_FCF_DSTMODE(fcf);
+	u8 srcMode = MAC_FCF_SRCMODE(fcf);
+	u8 *p = zbi_put16(out, fcf);
 
-	if (dstMode == MAC_ADDR_RESERVED) {
-		dstMode = ZB_ADDR_NO_ADDR;
-	}
-	if (srcMode == MAC_ADDR_RESERVED) {
-		srcMode = ZB_ADDR_NO_ADDR;
-	}
-
-	/* Security and frame version are always 0 on transmit; the address modes
-	 * come from the fields, not from the given frame control value. */
-	fcf = (u16)(h->fcf & ~(MAC_FCF_SEC_ENABLED_MASK | MAC_FCF_FRAME_VERSION_MASK |
-			       MAC_FCF_DST_ADDR_MODE_MASK | MAC_FCF_SRC_ADDR_MODE_MASK));
-	fcf |= (u16)(dstMode << MAC_FCF_DST_ADDR_MODE_POS);
-	fcf |= (u16)(srcMode << MAC_FCF_SRC_ADDR_MODE_POS);
-	compressed = (fcf & MAC_FCF_COMPRESS) != 0;
-
-	p = zbi_put16(out, fcf);
-	*p++ = h->seq;
+	*p++ = seq;
 	if (dstMode != ZB_ADDR_NO_ADDR) {
-		p = zbi_put16(p, h->dstPan);
-		p = writeAddr(p, &h->dst, dstMode);
+		p = zbi_put16(p, dstPan);
+		if (dstMode == ZB_ADDR_64BIT_DEV) {
+			memcpy(p, dst->addr.extAddr, MAC_EXT_ADDR_FIELD_LEN);
+			p += MAC_EXT_ADDR_FIELD_LEN;
+		} else {
+			p = zbi_put16(p, dst == NULL ? MAC_BCAST_SHORT : dst->addr.shortAddr);
+		}
 	}
 	if (srcMode != ZB_ADDR_NO_ADDR) {
-		if (!compressed) {
-			p = zbi_put16(p, h->srcPan);
+		if ((fcf & MAC_FCF_COMPRESS) == 0) {
+			p = zbi_put16(p, srcPan);
 		}
-		p = writeAddr(p, &h->src, srcMode);
+		if (srcMode == ZB_ADDR_64BIT_DEV) {
+			memcpy(p, g_zbMacPib.extAddress, MAC_EXT_ADDR_FIELD_LEN);
+			p += MAC_EXT_ADDR_FIELD_LEN;
+		} else {
+			p = zbi_put16(p, g_zbMacPib.shortAddress);
+		}
 	}
 	return (u8)(p - out);
 }

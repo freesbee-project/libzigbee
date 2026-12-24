@@ -98,7 +98,9 @@ void tl_zbMacMcpsDataRequestProc(void *arg)
 	/* The request lies at offset 0 and is overwritten by the header below,
 	 * so every field is read first. */
 	zb_mscp_data_req_t req;
-	mac_hdr_t h;
+	u16 fcf;
+	u16 cnfDst = MAC_SHORT_ADDR_NONE;
+	u8 dstMode;
 	u8 hdrBuf[MAC_MAX_HDR_LEN];
 	u8 *frame;
 	u32 off;
@@ -107,9 +109,6 @@ void tl_zbMacMcpsDataRequestProc(void *arg)
 	mac_txFrame_t f;
 
 	memcpy(&req, buf->buf, sizeof req);
-	/* For the confirm of a request rejected before a header exists. */
-	h.dstMode = ZB_ADDR_NO_ADDR;
-	h.dst.shortAddr = MAC_SHORT_ADDR_NONE;
 	status = MAC_STA_INVALID_PARAMETER;
 	if (req.dstAddr.addrMode > ZB_ADDR_64BIT_DEV ||
 	    req.dstAddr.addrMode == ZB_ADDR_16BIT_GROUP ||
@@ -124,19 +123,11 @@ void tl_zbMacMcpsDataRequestProc(void *arg)
 	compress = req.dstAddr.addrMode != ZB_ADDR_NO_ADDR &&
 		   req.srcAddr.addrMode != ZB_ADDR_NO_ADDR && req.dstPanId == g_zbMacPib.panId;
 
-	mac_cmdHdr(&h,
-		   MAC_FRAME_TYPE_DATA | (ack ? MAC_FCF_ACKREQ : 0) |
-			   (compress ? MAC_FCF_COMPRESS : 0) | ((u16)req.dstAddr.addrMode << 10) |
-			   ((u16)req.srcAddr.addrMode << 14),
-		   req.dstPanId, compress ? req.dstPanId : g_zbMacPib.panId, NULL);
-	if (h.dstMode == ZB_ADDR_16BIT_DEV_OR_BROADCAST) {
-		h.dst.shortAddr = req.dstAddr.addr.shortAddr;
-	} else if (h.dstMode == ZB_ADDR_64BIT_DEV) {
-		memcpy(h.dst.extAddr, req.dstAddr.addr.extAddr, sizeof(addrExt_t));
-	}
-	h.seq = ZB_MAC_DSN();
-
-	hl = mac_hdrBuild(hdrBuf, &h);
+	dstMode = req.dstAddr.addrMode;
+	fcf = MAC_FRAME_TYPE_DATA | (ack ? MAC_FCF_ACKREQ : 0) | (compress ? MAC_FCF_COMPRESS : 0) |
+	      ((u16)dstMode << 10) | ((u16)req.srcAddr.addrMode << 14);
+	cnfDst = confirmDst(dstMode, req.dstAddr.addr.shortAddr);
+	hl = mac_hdrWrite(hdrBuf, fcf, ZB_MAC_DSN(), req.dstPanId, g_zbMacPib.panId, &req.dstAddr);
 	len = (u8)(hl + req.msduLength);
 	if (len > MAC_MAX_FRAME) {
 		status = MAC_STA_FRAME_TOO_LONG;
@@ -154,7 +145,7 @@ void tl_zbMacMcpsDataRequestProc(void *arg)
 	memcpy(frame, hdrBuf, hl);
 	ZB_INC_MAC_DSN();
 
-	if (h.dstMode == ZB_ADDR_16BIT_DEV_OR_BROADCAST) {
+	if (dstMode == ZB_ADDR_16BIT_DEV_OR_BROADCAST) {
 		if (bcast) {
 			ZBI_DIAG(macTxBcast);
 		} else {
@@ -176,10 +167,10 @@ void tl_zbMacMcpsDataRequestProc(void *arg)
 
 #if ZB_ROUTER_ROLE
 	if ((req.txOptions & MAC_TX_OPTION_INDIRECT_TRANSMISSION_BIT) && !bcast &&
-	    (h.dstMode == ZB_ADDR_16BIT_DEV_OR_BROADCAST || h.dstMode == ZB_ADDR_64BIT_DEV)) {
+	    (dstMode == ZB_ADDR_16BIT_DEV_OR_BROADCAST || dstMode == ZB_ADDR_64BIT_DEV)) {
 		/* Kept by the indirect queue; the confirm comes at its completion,
 		 * in this buffer. */
-		status = mac_indirectAdd(&f, h.dstMode, (const u8 *)&h.dst);
+		status = mac_indirectAdd(&f, dstMode, (const u8 *)&req.dstAddr.addr);
 	} else
 #endif
 	{
@@ -191,8 +182,7 @@ void tl_zbMacMcpsDataRequestProc(void *arg)
 	return;
 
 reject:
-	dataConfirmFields(buf, req.msduHandle, req.msdu, confirmDst(h.dstMode, h.dst.shortAddr),
-			  status, MAC_RSSI_NONE);
+	dataConfirmFields(buf, req.msduHandle, req.msdu, cnfDst, status, MAC_RSSI_NONE);
 }
 
 /* Completion of a data frame, main context, from mac_txDone. Also used by the
@@ -252,9 +242,9 @@ void mac_pollWindowClose(void)
 void mac_pollReq(zb_buf_t *buf)
 {
 	mac_mlme_poll_req_t req;
-	mac_hdr_t h;
 	u8 cmd = MAC_CMD_DATA_REQUEST;
 	u8 shortSrc = g_zbMacPib.shortAddress <= 0xfffdu;
+	addr_t coord;
 	u8 st;
 
 	memcpy(&req, buf->buf, sizeof req);
@@ -264,16 +254,14 @@ void mac_pollReq(zb_buf_t *buf)
 		mac_pollDone(buf, MAC_STA_INVALID_PARAMETER);
 		return;
 	}
+	memcpy(&coord.addr, &req.coordAddr, sizeof coord.addr);
 
-	mac_cmdHdr(&h,
-		   MAC_FRAME_TYPE_COMMAND | MAC_FCF_ACKREQ | MAC_FCF_COMPRESS |
-			   ((u16)req.coordAddrMode << 10) |
-			   ((u16)(shortSrc ? ZB_ADDR_16BIT_DEV_OR_BROADCAST : ZB_ADDR_64BIT_DEV)
-			    << 14),
-		   g_zbMacPib.panId, g_zbMacPib.panId, NULL);
-	h.dst = req.coordAddr;
-
-	st = mac_cmdSend(&h, &cmd, 1, MAC_TXK_POLL, buf);
+	st = mac_cmdSend(
+		MAC_FRAME_TYPE_COMMAND | MAC_FCF_ACKREQ | MAC_FCF_COMPRESS |
+			((u16)req.coordAddrMode << 10) |
+			((u16)(shortSrc ? ZB_ADDR_16BIT_DEV_OR_BROADCAST : ZB_ADDR_64BIT_DEV)
+			 << 14),
+		g_zbMacPib.panId, g_zbMacPib.panId, &coord, &cmd, 1, MAC_TXK_POLL, buf);
 	if (st != MAC_SUCCESS) {
 		mac_pollDone(buf, MAC_STA_NO_RESOURCES);
 	}
@@ -376,11 +364,10 @@ void mac_rxBeacon(mac_rxFrame_t *rx)
 /* Beacon request, a stand-alone one, all roles (mac.md 10, last paragraph). */
 void mac_beaconRequestSend(void)
 {
-	mac_hdr_t h;
 	u8 cmd = MAC_CMD_BEACON_REQUEST;
 
-	mac_cmdHdr(&h, 0x0803, MAC_PAN_ID_BROADCAST, 0, NULL);
-	beaconReqDue = mac_cmdSend(&h, &cmd, 1, MAC_TXK_BEACON_REQ, NULL) == MAC_STA_TX_ACTIVE;
+	beaconReqDue = mac_cmdSend(0x0803, MAC_PAN_ID_BROADCAST, 0, NULL, &cmd, 1,
+				   MAC_TXK_BEACON_REQ, NULL) == MAC_STA_TX_ACTIVE;
 }
 
 #if ZB_ROUTER_ROLE
@@ -388,15 +375,11 @@ void mac_beaconRequestSend(void)
 /* Sends the pending beacon once the command buffer is free. */
 static void beaconSend(void)
 {
-	mac_hdr_t h;
 	u8 pl[BEACON_HDR_FIELDS + sizeof(zb_mac_beacon_payload_t)];
 	u8 n;
 	zb_superframe_spec_t sf;
 
 	nwk_beaconPayloadUpdate();
-
-	mac_cmdHdr(&h, MAC_FRAME_BEACON | ((u16)ZB_ADDR_16BIT_DEV_OR_BROADCAST << 14), 0,
-		   g_zbMacPib.panId, NULL);
 
 	memset(&sf, 0, sizeof sf);
 	sf.beaconOrder = BEACON_ORDER_OFF;
@@ -415,7 +398,9 @@ static void beaconSend(void)
 	}
 	memcpy(pl + BEACON_HDR_FIELDS, &g_zbMacPib.beaconPayload, n);
 
-	if (mac_cmdSend(&h, pl, (u8)(BEACON_HDR_FIELDS + n), MAC_TXK_BEACON, NULL) == MAC_SUCCESS) {
+	if (mac_cmdSend(MAC_FRAME_BEACON | ((u16)ZB_ADDR_16BIT_DEV_OR_BROADCAST << 14), 0,
+			g_zbMacPib.panId, NULL, pl, (u8)(BEACON_HDR_FIELDS + n), MAC_TXK_BEACON,
+			NULL) == MAC_SUCCESS) {
 		beaconDue = false;
 	}
 }

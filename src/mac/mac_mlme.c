@@ -210,16 +210,14 @@ static void commStatus(zb_buf_t *buf, u8 status, u8 isAssoc, const u8 *srcExt, c
 static u8 realignSend(u16 fcf, const addr_t *dst, u16 pan, u8 chan, u16 assigned, u8 kind,
 		      zb_buf_t *buf)
 {
-	mac_hdr_t h;
 	u8 p[8];
 
-	mac_cmdHdr(&h, fcf, MAC_PAN_ID_BROADCAST, g_zbMacPib.panId, dst);
 	p[0] = MAC_CMD_COORDINATOR_REALIGNMENT;
 	zbi_put16(p + 1, pan);
 	zbi_put16(p + 3, g_zbMacPib.shortAddress);
 	p[5] = chan;
 	zbi_put16(p + 6, assigned);
-	return mac_cmdSend(&h, p, 8, kind, buf);
+	return mac_cmdSend(fcf, MAC_PAN_ID_BROADCAST, g_zbMacPib.panId, dst, p, 8, kind, buf);
 }
 #endif
 
@@ -276,20 +274,23 @@ static void scanFinish(void)
  * waited for: the receiver listens for the full time anyway (mac.md 10). */
 static bool scanSendRequest(void)
 {
-	mac_hdr_t h;
 	u8 cmd;
 	u8 kind;
+	u16 fcf;
+	u16 srcPan = 0;
 
 	if (g_scan.type == ACTIVE_SCAN) {
-		mac_cmdHdr(&h, 0x0803, MAC_PAN_ID_BROADCAST, 0, NULL);
+		fcf = 0x0803;
 		cmd = MAC_CMD_BEACON_REQUEST;
 		kind = MAC_TXK_BEACON_REQ;
 	} else {
-		mac_cmdHdr(&h, 0xC803, MAC_PAN_ID_BROADCAST, MAC_PAN_ID_BROADCAST, NULL);
+		fcf = 0xC803;
+		srcPan = MAC_PAN_ID_BROADCAST;
 		cmd = MAC_CMD_ORPHAN_NOTIFICATION;
 		kind = MAC_TXK_ORPHAN_REQ;
 	}
-	return mac_cmdSend(&h, &cmd, 1, kind, NULL) == MAC_SUCCESS;
+	return mac_cmdSend(fcf, MAC_PAN_ID_BROADCAST, srcPan, NULL, &cmd, 1, kind, NULL) ==
+	       MAC_SUCCESS;
 }
 
 static void scanStartDwell(void)
@@ -504,26 +505,22 @@ static void assocFail(u8 status)
 
 static u8 assocReqSend(zb_buf_t *buf, u16 pan, const addr_t *coord, u8 cap)
 {
-	mac_hdr_t h;
 	u8 p[2];
 
 	/* Parent address short: 0xC823; extended: 0xCC23 (mac.md 3.3). */
-	mac_cmdHdr(&h, coord->addrMode == ZB_ADDR_64BIT_DEV ? 0xCC23 : 0xC823, pan,
-		   MAC_PAN_ID_BROADCAST, coord);
 	p[0] = MAC_CMD_ASSOCIATION_REQUEST;
 	p[1] = cap;
-	return mac_cmdSend(&h, p, 2, MAC_TXK_ASSOC_REQ, buf);
+	return mac_cmdSend(coord->addrMode == ZB_ADDR_64BIT_DEV ? 0xCC23 : 0xC823, pan,
+			   MAC_PAN_ID_BROADCAST, coord, p, 2, MAC_TXK_ASSOC_REQ, buf);
 }
 
 /* Data request of a joining device, extended source (mac.md 9.1). */
 static u8 assocPollSend(void)
 {
-	mac_hdr_t h;
 	u8 cmd = MAC_CMD_DATA_REQUEST;
 
-	mac_cmdHdr(&h, g_assoc.coord.addrMode == ZB_ADDR_64BIT_DEV ? 0xCC63 : 0xC863,
-		   g_zbMacPib.panId, 0, &g_assoc.coord);
-	return mac_cmdSend(&h, &cmd, 1, MAC_TXK_ASSOC_POLL, NULL);
+	return mac_cmdSend(g_assoc.coord.addrMode == ZB_ADDR_64BIT_DEV ? 0xCC63 : 0xC863,
+			   g_zbMacPib.panId, 0, &g_assoc.coord, &cmd, 1, MAC_TXK_ASSOC_POLL, NULL);
 }
 
 /* The response wait of the request ran out, or the poll wait did. */
@@ -654,7 +651,6 @@ void mac_assocRsp(zb_buf_t *buf)
 	u16 shortA;
 	u8 status;
 	addr_t child;
-	mac_hdr_t h;
 	mac_txFrame_t f;
 	u8 frame[MAC_MAX_HDR_LEN + 4];
 	u8 len;
@@ -668,10 +664,8 @@ void mac_assocRsp(zb_buf_t *buf)
 	status = r->status;
 	addrExtSet(&child, r->devAddress);
 
-	mac_cmdHdr(&h, 0xCC63, g_zbMacPib.panId, 0, &child);
-	h.seq = ZB_MAC_DSN();
+	len = mac_hdrWrite(frame, 0xCC63, ZB_MAC_DSN(), g_zbMacPib.panId, 0, &child);
 	ZB_INC_MAC_DSN();
-	len = mac_hdrBuild(frame, &h);
 	frame[len] = MAC_CMD_ASSOCIATION_RESPONSE;
 	zbi_put16(frame + len + 1, shortA);
 	frame[len + 3] = status;
@@ -785,7 +779,7 @@ void mac_disassocReq(zb_buf_t *buf)
 	u8 reason = r->disassociateReason;
 	u8 indirect = r->txIndirect;
 	u8 ok = (pan == g_zbMacPib.panId);
-	mac_hdr_t h;
+	u16 fcf;
 	u8 p[2];
 	u8 st;
 
@@ -808,8 +802,7 @@ void mac_disassocReq(zb_buf_t *buf)
 		return;
 	}
 
-	mac_cmdHdr(&h, dev.addrMode == ZB_ADDR_64BIT_DEV ? 0xCC63 : 0xC863, g_zbMacPib.panId, 0,
-		   &dev);
+	fcf = dev.addrMode == ZB_ADDR_64BIT_DEV ? 0xCC63 : 0xC863;
 	p[0] = MAC_CMD_DISASSOCIATION_NOTIFICATION;
 	p[1] = reason;
 
@@ -820,9 +813,8 @@ void mac_disassocReq(zb_buf_t *buf)
 		u8 addr[sizeof(addrExt_t)];
 		u8 len;
 
-		h.seq = ZB_MAC_DSN();
+		len = mac_hdrWrite(frame, fcf, ZB_MAC_DSN(), g_zbMacPib.panId, 0, &dev);
 		ZB_INC_MAC_DSN();
-		len = mac_hdrBuild(frame, &h);
 		frame[len] = p[0];
 		frame[len + 1] = p[1];
 		f.frame = frame;
@@ -844,7 +836,7 @@ void mac_disassocReq(zb_buf_t *buf)
 #else
 	(void)indirect; /* ignored outside the coordinator */
 #endif
-	st = mac_cmdSend(&h, p, 2, MAC_TXK_DISASSOC, buf);
+	st = mac_cmdSend(fcf, g_zbMacPib.panId, 0, &dev, p, 2, MAC_TXK_DISASSOC, buf);
 	if (st != MAC_SUCCESS) {
 		reqReply(MAC_TXK_DISASSOC, buf, st);
 	}
