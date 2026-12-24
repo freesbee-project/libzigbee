@@ -310,16 +310,9 @@ static bool sendNetworkKeyViaParent(u16 parent, const u8 *devExt)
 
 static ss_tc_keyPair_t *tcSlotFind(const u8 *addr)
 {
-	u8 i;
-
-	for (i = 0; i < SS_TC_KEY_PAIR_CACHE_NUM; i++) {
-		ss_tc_keyPair_t *s = &g_ssTcKeyPair[i];
-
-		if (s->keyPair.used && ZB_IEEE_ADDR_CMP(s->keyPair.device_address, addr)) {
-			return s;
-		}
-	}
-	return NULL;
+	/* The pair is the first member of its slot: the same search as
+	 * ss_pendingKey. */
+	return (ss_tc_keyPair_t *)ss_pendingKey(addr);
 }
 
 static ss_tc_keyPair_t *tcSlotFree(void)
