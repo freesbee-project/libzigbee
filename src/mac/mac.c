@@ -16,25 +16,6 @@ void mac_appIndCbRegister(mac_appIndCb_t *cb)
 	macAppIndCb = cb;
 }
 
-/* 7.2: the receive window after a poll, in symbols, limited to 16 bits. */
-static u16 frameTotalWaitCompute(void)
-{
-	u32 n = g_zbMacPib.maxCsmaBackoffs;
-	u32 minBe = g_zbMacPib.minBe;
-	u32 maxBe = g_zbMacPib.maxBe;
-	u32 span = (maxBe > minBe) ? (maxBe - minBe) : 0;
-	u32 m = (n < span) ? n : span;
-	u32 s = 0;
-	u32 k;
-
-	for (k = 0; k < m; k++) {
-		s += (u32)1 << (minBe + k);
-	}
-	s += (n - m) * (((u32)1 << maxBe) - 1);
-	s = (u32)ZB_PHY_MAX_FRAME_DURATION * (1 + s);
-	return (u16)((s > 0xFFFFu) ? 0xFFFFu : s);
-}
-
 /* The PIB as after a cold start: the default values, an extended address, a
  * random sequence number and beacon sequence number, and the derived wait
  * time. The radio is not touched. */
@@ -47,7 +28,7 @@ static void pibSetDefaults(void)
 	if (g_zbMacPib.maxBe < g_zbMacPib.minBe) {
 		g_zbMacPib.maxBe = g_zbMacPib.minBe;
 	}
-	g_zbMacPib.frameTotalWaitTime = frameTotalWaitCompute();
+	mac_frameTotalWaitUpdate();
 	g_zbMacPib.associationPermit = 0;
 }
 
@@ -173,17 +154,9 @@ void mac_txDone(const mac_txFrame_t *f, u8 status, s8 rssi)
 	case MAC_TXK_BEACON:
 		mac_beaconDone(status);
 		break;
-	case MAC_TXK_BEACON_REQ:
-	case MAC_TXK_ORPHAN_REQ:
-	case MAC_TXK_ASSOC_REQ:
-	case MAC_TXK_ASSOC_POLL:
-	case MAC_TXK_ASSOC_RSP:
-	case MAC_TXK_ORPHAN_RSP:
-	case MAC_TXK_REALIGN:
-	case MAC_TXK_DISASSOC:
-		mac_mlmeTxDone(f, status);
-		break;
 	default:
+		/* The management kinds; others are ignored there. */
+		mac_mlmeTxDone(f, status);
 		break;
 	}
 }

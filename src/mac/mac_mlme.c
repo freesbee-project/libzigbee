@@ -50,9 +50,9 @@ enum {
 
 typedef struct {
 	zb_buf_t *buf; /* request buffer, which receives the confirm */
-	addr_t coord;  /* parent address of the request */
-	addrExt_t respParent;
 	u16 respShort;
+	addr_t coord; /* parent address of the request */
+	addrExt_t respParent;
 	u8 state;
 	u8 respStatus;
 	u8 respGot;      /* response accepted while the request was queued */
@@ -62,9 +62,7 @@ typedef struct {
 
 typedef struct {
 	zb_buf_t *buf; /* request buffer, which receives the confirm */
-	u32 valid;     /* requested channels, 11 to 26 only */
 	u32 remain;    /* requested channels not visited yet */
-	u32 visited;
 	u8 active;
 	u8 type;
 	u8 duration;
@@ -72,7 +70,6 @@ typedef struct {
 	u8 cur;         /* channel being scanned */
 	u8 prevChannel; /* operating channel before the scan */
 	u8 edCount;
-	u8 ed[MAX_ED_SCAN_RESULTS_SUPPORTED];
 	u8 beacons;
 	u8 found; /* orphan scan: valid realignment seen */
 	u8 dwellDone;
@@ -81,56 +78,27 @@ typedef struct {
 	u8 reqTries;
 } _attribute_aligned_(4) mac_scan_t;
 
-typedef struct {
-	zb_buf_t *buf; /* request buffer of the pending start */
-	u16 panId;
-	u8 channel;
-	u8 page;
-	u8 beaconOrder;
-	u8 superframeOrder;
-	u8 active;
-} _attribute_aligned_(4) mac_start_t;
-
 static mac_assoc_t g_assoc;
 static mac_scan_t g_scan;
-static mac_start_t g_start;
+static zb_buf_t *g_startBuf; /* request of the pending realignment */
 static ev_timer_event_t g_scanTimer;
 static ev_timer_event_t g_assocTimer;
 
-static struct {
-	zb_buf_t *buf;
-	u8 prim;
-} _attribute_aligned_(4) g_postQ[MLME_POST_SLOTS];
+static zb_buf_t *g_postQ[MLME_POST_SLOTS]; /* the primitive is in hdr.id */
 static u8 g_postCount;
 
 /* ---- timers --------------------------------------------------------------- */
 
 static void timerStart(ev_timer_event_t *t, u32 ms)
 {
-	if (ev_timer_exist(t)) {
-		ev_unon_timer(t);
-	}
+	ev_unon_timer(t);
 	ev_on_timer(t, ms);
 }
 
-static void timerStop(ev_timer_event_t *t)
+/* data: the flag to raise. */
+static int flagTimerCb(void *data)
 {
-	if (ev_timer_exist(t)) {
-		ev_unon_timer(t);
-	}
-}
-
-static int scanTimerCb(void *data)
-{
-	(void)data;
-	g_scan.dwellDone = 1;
-	return 0;
-}
-
-static int assocTimerCb(void *data)
-{
-	(void)data;
-	g_assoc.timerFired = 1;
+	*(u8 *)data = 1;
 	return 0;
 }
 
@@ -149,9 +117,8 @@ static void mlmePost(u8 prim, zb_buf_t *buf)
 		return;
 	}
 	if (g_postCount < MLME_POST_SLOTS) {
-		g_postQ[g_postCount].buf = buf;
-		g_postQ[g_postCount].prim = prim;
-		g_postCount++;
+		buf->hdr.id = prim;
+		g_postQ[g_postCount++] = buf;
 		return;
 	}
 	ZB_EXCEPTION_POST(SYS_EXCEPTTION_ZB_TASK_POST);
@@ -160,29 +127,22 @@ static void mlmePost(u8 prim, zb_buf_t *buf)
 
 static void mlmePostRetry(void)
 {
-	u8 i;
-
-	while (g_postCount != 0) {
-		if (tl_zbPrimitivePost(TL_Q_MAC2NWK, g_postQ[0].prim, g_postQ[0].buf) !=
-		    ZB_RET_OK) {
-			break;
-		}
-		for (i = 1; i < g_postCount; i++) {
-			g_postQ[i - 1] = g_postQ[i];
-		}
+	while (g_postCount != 0 &&
+	       tl_zbPrimitivePost(TL_Q_MAC2NWK, g_postQ[0]->hdr.id, g_postQ[0]) == ZB_RET_OK) {
 		g_postCount--;
+		memmove(g_postQ, g_postQ + 1, g_postCount * sizeof(g_postQ[0]));
 	}
 }
 
 /* ---- addresses and headers ------------------------------------------------- */
 
+#if MLME_PARENT
 static void addrExtSet(addr_t *a, const u8 *ext)
 {
 	a->addrMode = ZB_ADDR_64BIT_DEV;
 	memcpy(a->addr.extAddr, ext, sizeof(addrExt_t));
 }
 
-#if MLME_PARENT
 static void addrShortSet(addr_t *a, u16 s)
 {
 	a->addrMode = ZB_ADDR_16BIT_DEV_OR_BROADCAST;
@@ -190,36 +150,9 @@ static void addrShortSet(addr_t *a, u16 s)
 }
 #endif
 
-static void ownAddr(addr_t *a)
-{
-	addrExtSet(a, g_zbMacPib.extAddress);
-}
-
-static void addrToTl(tl_zb_addr_t *d, const addr_t *s)
-{
-	if (s->addrMode == ZB_ADDR_64BIT_DEV) {
-		memcpy(d->extAddr, s->addr.extAddr, sizeof(addrExt_t));
-	} else {
-		d->shortAddr = s->addr.shortAddr;
-	}
-}
-
-/* Frame control gives the address modes (mac.md 3.1). The sequence number is
- * left to mac_cmdSend, or set by the caller for an indirect frame. */
-static void hdrInit(mac_hdr_t *h, u16 fcf, u16 dstPan, u16 srcPan)
-{
-	memset(h, 0, sizeof(*h));
-	h->fcf = fcf;
-	h->dstMode = (u8)MAC_FCF_DSTMODE(fcf);
-	h->srcMode = (u8)MAC_FCF_SRCMODE(fcf);
-	h->dstPan = dstPan;
-	h->srcPan = srcPan;
-}
-
 /* ---- confirms ------------------------------------------------------------ */
 
-static void scanReply(zb_buf_t *buf, u8 status, u8 type, u8 page, u8 size, u32 unscanned,
-		      const u8 *ed)
+static void scanReply(zb_buf_t *buf, u8 status, u8 type, u8 page, u8 size, u32 unscanned)
 {
 	zb_mac_mlme_scan_conf_t *c = (zb_mac_mlme_scan_conf_t *)buf;
 
@@ -230,9 +163,6 @@ static void scanReply(zb_buf_t *buf, u8 status, u8 type, u8 page, u8 size, u32 u
 	c->channelPage = page;
 	c->resultListSize = size;
 	c->unscannedChannels = unscanned;
-	if (ed != NULL && size != 0) {
-		memcpy(c->resultList.energyDetectList, ed, size);
-	}
 	mlmePost(MAC_MLME_SCAN_CNF, buf);
 }
 
@@ -249,53 +179,62 @@ static void assocConfirm(zb_buf_t *buf, u8 status, const u8 *parent, u16 shortA)
 {
 	zb_mlme_associate_conf_t *c = (zb_mlme_associate_conf_t *)buf;
 
+	memset(c, 0, sizeof(*c));
 	if (parent != NULL) {
 		memcpy(c->parentAddress, parent, sizeof(addrExt_t));
-	} else {
-		memset(c->parentAddress, 0, sizeof(addrExt_t));
 	}
 	c->shortAddress = shortA;
 	c->status = status;
-	memset(&c->sec, 0, sizeof(c->sec));
 	mlmePost(MAC_MLME_ASSOCIATE_CNF, buf);
-}
-
-static void disassocConfirm(zb_buf_t *buf, u16 pan, const addr_t *dev, u8 status)
-{
-	zb_mlme_disassociate_conf_t *c = (zb_mlme_disassociate_conf_t *)buf;
-
-	c->devPanId = pan;
-	c->devAddr = *dev;
-	c->status = status;
-	mlmePost(MAC_MLME_DISASSOCIATE_CNF, buf);
 }
 
 #if MLME_PARENT
 /* MLME-COMM-STATUS.indication, written into buf. src and dst must not point
  * into buf. */
-static void commStatus(zb_buf_t *buf, u8 status, u8 isAssoc, const addr_t *src, const addr_t *dst)
+static void commStatus(zb_buf_t *buf, u8 status, u8 isAssoc, const u8 *srcExt, const addr_t *dst)
 {
 	zb_mlme_comm_status_ind_t *c = (zb_mlme_comm_status_ind_t *)buf;
 
+	memset(c, 0, sizeof(*c));
 	c->panId = g_zbMacPib.panId;
-	c->srcAddr = *src;
+	addrExtSet(&c->srcAddr, srcExt);
 	c->dstAddr = *dst;
 	c->status = status;
 	c->isAssoc = isAssoc;
-	memset(&c->sec, 0, sizeof(c->sec));
 	mlmePost(MAC_MLME_COMM_STATUS_IND, buf);
 }
 #endif
 
+#if MLME_PARENT
+/* Coordinator realignment (mac.md 12.1), from our PAN. */
+static u8 realignSend(u16 fcf, const addr_t *dst, u16 pan, u8 chan, u16 assigned, u8 kind,
+		      zb_buf_t *buf)
+{
+	mac_hdr_t h;
+	u8 p[8];
+
+	mac_cmdHdr(&h, fcf, MAC_PAN_ID_BROADCAST, g_zbMacPib.panId, dst);
+	p[0] = MAC_CMD_COORDINATOR_REALIGNMENT;
+	zbi_put16(p + 1, pan);
+	zbi_put16(p + 3, g_zbMacPib.shortAddress);
+	p[5] = chan;
+	zbi_put16(p + 6, assigned);
+	return mac_cmdSend(&h, p, 8, kind, buf);
+}
+#endif
+
+static void reqReply(u8 kind, zb_buf_t *buf, u8 status);
+
 /* ---- MLME-START ------------------------------------------------------------ */
 
-static void startApply(u16 pan, u8 chan, u8 page, u8 bo, u8 so)
+/* The request is read before startReply writes over it. */
+static void startApply(const zb_mac_mlme_start_req_t *r)
 {
-	g_zbMacPib.beaconOrder = bo;
-	g_zbMacPib.superframeOrder = (bo == 15) ? 15 : so;
-	g_zbMacPib.panId = pan;
-	g_zbMacPib.phyPageCur = page;
-	tl_zbMacChannelSet(chan);
+	g_zbMacPib.beaconOrder = r->beaconOrder;
+	g_zbMacPib.superframeOrder = (r->beaconOrder == 15) ? 15 : r->superframeOrder;
+	g_zbMacPib.panId = r->panId;
+	g_zbMacPib.phyPageCur = r->channelPage;
+	tl_zbMacChannelSet(r->logicalChannel);
 	g_zbMacPib.associationPermit = 0; /* pib.md: MAC clears it at start */
 	mac_rxStateUpdate();
 }
@@ -310,9 +249,9 @@ static void scanFinish(void)
 	u8 size;
 	zb_buf_t *buf = g_scan.buf;
 
-	timerStop(&g_scanTimer);
+	ev_unon_timer(&g_scanTimer);
 	g_scan.dwellDone = 0;
-	if (g_scan.visited != 0) {
+	if (g_scan.cur != 0) {
 		tl_zbMacChannelSet(g_scan.prevChannel);
 	}
 	g_scan.active = 0;
@@ -320,26 +259,16 @@ static void scanFinish(void)
 	g_zbMacCtx.status = ZB_MAC_STATE_NORMAL;
 	mac_rxStateUpdate();
 
-	size = 0;
 	st = MAC_SUCCESS;
-	switch (g_scan.type) {
-	case ED_SCAN:
+	if (g_scan.type == ED_SCAN) {
 		size = g_scan.edCount;
-		break;
-	case ACTIVE_SCAN:
-		size = g_scan.beacons;
-		if (size == 0) {
+	} else {
+		size = g_scan.type == ACTIVE_SCAN ? g_scan.beacons : 0;
+		if (g_scan.type == ACTIVE_SCAN ? size == 0 : !g_scan.found) {
 			st = MAC_STA_NO_BEACON;
 		}
-		break;
-	default: /* ORPHAN_SCAN */
-		if (!g_scan.found) {
-			st = MAC_STA_NO_BEACON;
-		}
-		break;
 	}
-	scanReply(buf, st, g_scan.type, g_scan.page, size, g_scan.valid & ~g_scan.visited,
-		  g_scan.ed);
+	scanReply(buf, st, g_scan.type, g_scan.page, size, g_scan.remain);
 }
 
 /* Beacon request (active) or orphan notification (orphan), sent on the channel
@@ -347,25 +276,20 @@ static void scanFinish(void)
  * waited for: the receiver listens for the full time anyway (mac.md 10). */
 static bool scanSendRequest(void)
 {
-	u8 st;
 	mac_hdr_t h;
-	u8 p[1];
-	addr_t own;
+	u8 cmd;
+	u8 kind;
 
 	if (g_scan.type == ACTIVE_SCAN) {
-		hdrInit(&h, 0x0803, MAC_PAN_ID_BROADCAST, 0);
-		h.dst.shortAddr = MAC_SHORT_ADDR_BROADCAST;
-		p[0] = MAC_CMD_BEACON_REQUEST;
-		st = mac_cmdSend(&h, p, 1, MAC_TXK_BEACON_REQ, NULL);
+		mac_cmdHdr(&h, 0x0803, MAC_PAN_ID_BROADCAST, 0, NULL);
+		cmd = MAC_CMD_BEACON_REQUEST;
+		kind = MAC_TXK_BEACON_REQ;
 	} else {
-		hdrInit(&h, 0xC803, MAC_PAN_ID_BROADCAST, MAC_PAN_ID_BROADCAST);
-		h.dst.shortAddr = MAC_SHORT_ADDR_BROADCAST;
-		ownAddr(&own);
-		addrToTl(&h.src, &own);
-		p[0] = MAC_CMD_ORPHAN_NOTIFICATION;
-		st = mac_cmdSend(&h, p, 1, MAC_TXK_ORPHAN_REQ, NULL);
+		mac_cmdHdr(&h, 0xC803, MAC_PAN_ID_BROADCAST, MAC_PAN_ID_BROADCAST, NULL);
+		cmd = MAC_CMD_ORPHAN_NOTIFICATION;
+		kind = MAC_TXK_ORPHAN_REQ;
 	}
-	return st == MAC_SUCCESS;
+	return mac_cmdSend(&h, &cmd, 1, kind, NULL) == MAC_SUCCESS;
 }
 
 static void scanStartDwell(void)
@@ -420,7 +344,6 @@ static void scanNext(void)
 	}
 	bit = (u32)1 << ch;
 	g_scan.remain &= ~bit;
-	g_scan.visited |= bit;
 	g_scan.cur = ch;
 
 	tl_zbMacChannelSet(ch);
@@ -449,7 +372,9 @@ static void scanDwellEnd(void)
 	if (g_scan.type == ED_SCAN) {
 		e = rf_stopEDScan();
 		if (g_scan.edCount < MAX_ED_SCAN_RESULTS_SUPPORTED) {
-			g_scan.ed[g_scan.edCount] = e;
+			/* The list of the confirm, in the request buffer, which we hold. */
+			((zb_mac_mlme_scan_conf_t *)g_scan.buf)
+				->resultList.energyDetectList[g_scan.edCount] = e;
 			g_scan.edCount++;
 		}
 	}
@@ -469,30 +394,26 @@ void mac_scanReq(zb_buf_t *buf)
 	u8 dur = r->scanDuration;
 	u8 page = r->channelPage;
 
+	u8 st = MAC_SUCCESS;
+
 	if (dur > 7 || (type != ED_SCAN && type != ACTIVE_SCAN && type != ORPHAN_SCAN)) {
-		scanReply(buf, MAC_STA_INVALID_PARAMETER, type, page, 0, chans, NULL);
-		return;
-	}
-	if (g_scan.active) {
+		st = MAC_STA_INVALID_PARAMETER;
+	} else if (g_scan.active) {
 		/* The running scan is not disturbed. */
-		scanReply(buf, MAC_STA_IN_SCAN_DOING, type, page, 0, chans, NULL);
+		st = MAC_STA_IN_SCAN_DOING;
+	}
+	if (st != MAC_SUCCESS) {
+		scanReply(buf, st, type, page, 0, chans);
 		return;
 	}
 
+	memset(&g_scan, 0, sizeof(g_scan));
 	g_scan.buf = buf;
 	g_scan.active = 1;
 	g_scan.type = type;
 	g_scan.duration = dur;
 	g_scan.page = page;
-	g_scan.valid = chans;
 	g_scan.remain = chans;
-	g_scan.visited = 0;
-	g_scan.edCount = 0;
-	g_scan.beacons = 0;
-	g_scan.found = 0;
-	g_scan.dwellDone = 0;
-	g_scan.reqPending = 0;
-	g_scan.switchPending = 0;
 	g_scan.prevChannel = g_zbMacCtx.curChannel;
 
 	if (type == ED_SCAN) {
@@ -523,61 +444,33 @@ bool mac_mlmeScanning(void)
 void mac_startReq(zb_buf_t *buf)
 {
 	zb_mac_mlme_start_req_t *r = (zb_mac_mlme_start_req_t *)buf;
-	u16 pan = r->panId;
-	u8 chan = r->logicalChannel;
-	u8 page = r->channelPage;
 	u8 bo = r->beaconOrder;
 	u8 so = r->superframeOrder;
 	u8 st = MAC_SUCCESS;
-#if MLME_PARENT
-	u8 realign = r->coordRealignment;
-#endif
 
 	if (bo > 15 || (so > bo && so != 15) || g_zbNwkCtx.joined_pro) {
 		st = MAC_STA_INVALID_PARAMETER;
 	} else if (g_zbMacPib.shortAddress == MAC_SHORT_ADDR_NONE) {
 		st = MAC_STA_NO_SHORT_ADDRESS;
-	} else if (g_start.active) {
+	} else if (g_startBuf != NULL) {
 		st = MAC_STA_TX_ACTIVE;
 	}
-	if (st != MAC_SUCCESS) {
-		startReply(buf, st);
-		return;
-	}
-
 #if MLME_PARENT
-	if (realign) {
+	else if (r->coordRealignment) {
 		/* Broadcast realignment on the old channel and PAN, before the
 		 * change. The change takes effect only when it was sent. */
-		mac_hdr_t h;
-		u8 p[8];
-		addr_t own;
-
-		hdrInit(&h, 0xC803, MAC_PAN_ID_BROADCAST, g_zbMacPib.panId);
-		h.dst.shortAddr = MAC_SHORT_ADDR_BROADCAST;
-		ownAddr(&own);
-		addrToTl(&h.src, &own);
-		p[0] = MAC_CMD_COORDINATOR_REALIGNMENT;
-		zbi_put16(p + 1, pan);
-		zbi_put16(p + 3, g_zbMacPib.shortAddress);
-		p[5] = chan;
-		zbi_put16(p + 6, MAC_SHORT_ADDR_BROADCAST);
-		if (mac_cmdSend(&h, p, 8, MAC_TXK_REALIGN, buf) != MAC_SUCCESS) {
-			startReply(buf, MAC_STA_CHANNEL_ACCESS_FAILURE);
+		if (realignSend(0xC803, NULL, r->panId, r->logicalChannel, MAC_SHORT_ADDR_BROADCAST,
+				MAC_TXK_REALIGN, buf) == MAC_SUCCESS) {
+			g_startBuf = buf;
 			return;
 		}
-		g_start.buf = buf;
-		g_start.panId = pan;
-		g_start.channel = chan;
-		g_start.page = page;
-		g_start.beaconOrder = bo;
-		g_start.superframeOrder = so;
-		g_start.active = 1;
-		return;
+		st = MAC_STA_CHANNEL_ACCESS_FAILURE;
 	}
 #endif
-	startApply(pan, chan, page, bo, so);
-	startReply(buf, MAC_SUCCESS);
+	if (st == MAC_SUCCESS) {
+		startApply(r);
+	}
+	startReply(buf, st);
 }
 
 void mac_resetReq(zb_buf_t *buf)
@@ -595,7 +488,7 @@ static void assocFinish(u8 status, u16 shortA, const u8 *parent)
 {
 	zb_buf_t *buf = g_assoc.buf;
 
-	timerStop(&g_assocTimer);
+	ev_unon_timer(&g_assocTimer);
 	g_assoc.timerFired = 0;
 	g_assoc.state = AS_IDLE;
 	g_assoc.buf = NULL;
@@ -604,18 +497,19 @@ static void assocFinish(u8 status, u16 shortA, const u8 *parent)
 	assocConfirm(buf, status, parent, shortA);
 }
 
+static void assocFail(u8 status)
+{
+	assocFinish(status, MAC_SHORT_ADDR_NONE, NULL);
+}
+
 static u8 assocReqSend(zb_buf_t *buf, u16 pan, const addr_t *coord, u8 cap)
 {
 	mac_hdr_t h;
 	u8 p[2];
-	addr_t own;
 
 	/* Parent address short: 0xC823; extended: 0xCC23 (mac.md 3.3). */
-	hdrInit(&h, coord->addrMode == ZB_ADDR_64BIT_DEV ? 0xCC23 : 0xC823, pan,
-		MAC_PAN_ID_BROADCAST);
-	addrToTl(&h.dst, coord);
-	ownAddr(&own);
-	addrToTl(&h.src, &own);
+	mac_cmdHdr(&h, coord->addrMode == ZB_ADDR_64BIT_DEV ? 0xCC23 : 0xC823, pan,
+		   MAC_PAN_ID_BROADCAST, coord);
 	p[0] = MAC_CMD_ASSOCIATION_REQUEST;
 	p[1] = cap;
 	return mac_cmdSend(&h, p, 2, MAC_TXK_ASSOC_REQ, buf);
@@ -625,16 +519,11 @@ static u8 assocReqSend(zb_buf_t *buf, u16 pan, const addr_t *coord, u8 cap)
 static u8 assocPollSend(void)
 {
 	mac_hdr_t h;
-	u8 p[1];
-	addr_t own;
+	u8 cmd = MAC_CMD_DATA_REQUEST;
 
-	hdrInit(&h, g_assoc.coord.addrMode == ZB_ADDR_64BIT_DEV ? 0xCC63 : 0xC863, g_zbMacPib.panId,
-		0);
-	addrToTl(&h.dst, &g_assoc.coord);
-	ownAddr(&own);
-	addrToTl(&h.src, &own);
-	p[0] = MAC_CMD_DATA_REQUEST;
-	return mac_cmdSend(&h, p, 1, MAC_TXK_ASSOC_POLL, NULL);
+	mac_cmdHdr(&h, g_assoc.coord.addrMode == ZB_ADDR_64BIT_DEV ? 0xCC63 : 0xC863,
+		   g_zbMacPib.panId, 0, &g_assoc.coord);
+	return mac_cmdSend(&h, &cmd, 1, MAC_TXK_ASSOC_POLL, NULL);
 }
 
 /* The response wait of the request ran out, or the poll wait did. */
@@ -642,13 +531,13 @@ static void assocTimeout(void)
 {
 	if (g_assoc.state == AS_REQ_WAIT) {
 		if (assocPollSend() != MAC_SUCCESS) {
-			assocFinish(MAC_STA_NO_RESOURCES, MAC_SHORT_ADDR_NONE, NULL);
+			assocFail(MAC_STA_NO_RESOURCES);
 			return;
 		}
 		g_assoc.pollInFlight = 1;
 		g_assoc.state = AS_POLL;
 	} else if (g_assoc.state == AS_POLL_WAIT) {
-		assocFinish(MAC_STA_NO_DATA, MAC_SHORT_ADDR_NONE, NULL);
+		assocFail(MAC_STA_NO_DATA);
 	}
 }
 
@@ -670,20 +559,23 @@ void mac_assocReq(zb_buf_t *buf)
 		st = MAC_STA_INVALID_PARAMETER;
 	}
 	if (st != MAC_SUCCESS) {
-		assocConfirm(buf, st, NULL, MAC_SHORT_ADDR_NONE);
-		return;
+		goto reject;
 	}
 
 	tl_zbMacChannelSet(chan);
 	if (assocReqSend(buf, pan, &coord, cap) != MAC_SUCCESS) {
-		assocConfirm(buf, MAC_STA_TX_ACTIVE, NULL, MAC_SHORT_ADDR_NONE);
-		return;
+		st = MAC_STA_TX_ACTIVE;
+		goto reject;
 	}
 	g_assoc.buf = buf;
 	g_assoc.coord = coord;
 	g_assoc.respGot = 0;
 	g_assoc.state = AS_REQ;
 	mac_rxStateUpdate();
+	return;
+
+reject:
+	assocConfirm(buf, st, NULL, MAC_SHORT_ADDR_NONE);
 }
 
 bool mac_mlmeAssocRxOn(void)
@@ -729,7 +621,8 @@ void mac_rxAssocRsp(mac_rxFrame_t *rx)
 void mac_rxAssocReq(mac_rxFrame_t *rx)
 {
 #if MLME_PARENT
-	zb_mlme_associate_ind_t ind;
+	/* Built in place: the handler has its own copy of the header. */
+	zb_mlme_associate_ind_t *ind = (zb_mlme_associate_ind_t *)rx->buf;
 	u8 cap;
 
 	if (rx->payloadLen < 2 || rx->hdr.srcMode != ZB_ADDR_64BIT_DEV) {
@@ -737,17 +630,16 @@ void mac_rxAssocReq(mac_rxFrame_t *rx)
 		return;
 	}
 	cap = rx->payload[1];
-	memset(&ind, 0, sizeof(ind));
-	memcpy(ind.devAddress, rx->hdr.src.extAddr, sizeof(addrExt_t));
-	memcpy(&ind.capbilityInfo, &cap, 1);
-	ind.lqi = rx->lqi;
+	memset(ind, 0, sizeof(*ind));
+	memcpy(ind->devAddress, rx->hdr.src.extAddr, sizeof(addrExt_t));
+	memcpy(&ind->capbilityInfo, &cap, 1);
+	ind->lqi = rx->lqi;
 
 	if (macAppIndCb != NULL && macAppIndCb->macAssociationReqRcvCb != NULL &&
-	    !macAppIndCb->macAssociationReqRcvCb(&ind)) {
+	    !macAppIndCb->macAssociationReqRcvCb(ind)) {
 		zb_buf_free(rx->buf);
 		return;
 	}
-	*(zb_mlme_associate_ind_t *)rx->buf = ind;
 	mlmePost(MAC_MLME_ASSOCIATE_IND, rx->buf);
 #else
 	zb_buf_free(rx->buf);
@@ -762,7 +654,6 @@ void mac_assocRsp(zb_buf_t *buf)
 	u16 shortA;
 	u8 status;
 	addr_t child;
-	addr_t own;
 	mac_hdr_t h;
 	mac_txFrame_t f;
 	u8 frame[MAC_MAX_HDR_LEN + 4];
@@ -776,13 +667,10 @@ void mac_assocRsp(zb_buf_t *buf)
 	shortA = r->shortAddress;
 	status = r->status;
 	addrExtSet(&child, r->devAddress);
-	ownAddr(&own);
 
-	hdrInit(&h, 0xCC63, g_zbMacPib.panId, 0);
+	mac_cmdHdr(&h, 0xCC63, g_zbMacPib.panId, 0, &child);
 	h.seq = ZB_MAC_DSN();
 	ZB_INC_MAC_DSN();
-	addrToTl(&h.dst, &child);
-	addrToTl(&h.src, &own);
 	len = mac_hdrBuild(frame, &h);
 	frame[len] = MAC_CMD_ASSOCIATION_RESPONSE;
 	zbi_put16(frame + len + 1, shortA);
@@ -797,7 +685,7 @@ void mac_assocRsp(zb_buf_t *buf)
 	if (st == MAC_SUCCESS) {
 		return; /* the buffer goes with the transaction */
 	}
-	commStatus(buf, st, 1, &own, &child);
+	reqReply(MAC_TXK_ASSOC_RSP, buf, st);
 #else
 	zb_buf_free(buf);
 #endif
@@ -806,14 +694,12 @@ void mac_assocRsp(zb_buf_t *buf)
 void mac_rxOrphan(mac_rxFrame_t *rx)
 {
 #if MLME_PARENT
-	mac_mlme_orphan_ind_t ind;
-
 	if (rx->hdr.srcMode != ZB_ADDR_64BIT_DEV) {
 		zb_buf_free(rx->buf);
 		return;
 	}
-	memcpy(ind.orphanAddr, rx->hdr.src.extAddr, sizeof(addrExt_t));
-	*(mac_mlme_orphan_ind_t *)rx->buf = ind;
+	memcpy(((mac_mlme_orphan_ind_t *)rx->buf)->orphanAddr, rx->hdr.src.extAddr,
+	       sizeof(addrExt_t));
 	mlmePost(MAC_MLME_ORPHAN_IND, rx->buf);
 #else
 	/* An end device may discard orphan notifications (mac.md 12.2). */
@@ -827,32 +713,18 @@ void mac_orphanRsp(zb_buf_t *buf)
 #if MLME_PARENT
 	mac_mlme_orphan_resp_t *r = (mac_mlme_orphan_resp_t *)buf;
 	addr_t orphan;
-	addr_t shortD;
-	addr_t own;
-	mac_hdr_t h;
-	u8 p[8];
+	u16 shortA = r->shortAddr;
 	u8 st;
 
-	addrExtSet(&orphan, r->orphanAddr);
-	addrShortSet(&shortD, r->shortAddr);
 	if (!r->associated) {
 		zb_buf_free(buf);
 		return;
 	}
-
-	ownAddr(&own);
-	hdrInit(&h, 0xCC23, MAC_PAN_ID_BROADCAST, g_zbMacPib.panId);
-	addrToTl(&h.dst, &orphan);
-	addrToTl(&h.src, &own);
-	p[0] = MAC_CMD_COORDINATOR_REALIGNMENT;
-	zbi_put16(p + 1, g_zbMacPib.panId);
-	zbi_put16(p + 3, g_zbMacPib.shortAddress);
-	p[5] = g_zbMacCtx.curChannel;
-	zbi_put16(p + 6, shortD.addr.shortAddr);
-
-	st = mac_cmdSend(&h, p, 8, MAC_TXK_ORPHAN_RSP, buf);
+	addrExtSet(&orphan, r->orphanAddr);
+	st = realignSend(0xCC23, &orphan, g_zbMacPib.panId, g_zbMacCtx.curChannel, shortA,
+			 MAC_TXK_ORPHAN_RSP, buf);
 	if (st != MAC_SUCCESS) {
-		commStatus(buf, st, 0, &orphan, &shortD);
+		reqReply(MAC_TXK_ORPHAN_RSP, buf, st);
 	}
 #else
 	zb_buf_free(buf);
@@ -915,7 +787,6 @@ void mac_disassocReq(zb_buf_t *buf)
 	u8 ok = (pan == g_zbMacPib.panId);
 	mac_hdr_t h;
 	u8 p[2];
-	addr_t own;
 	u8 st;
 
 	if (dev.addrMode != ZB_ADDR_16BIT_DEV_OR_BROADCAST && dev.addrMode != ZB_ADDR_64BIT_DEV) {
@@ -933,14 +804,12 @@ void mac_disassocReq(zb_buf_t *buf)
 	}
 #endif
 	if (!ok) {
-		disassocConfirm(buf, pan, &dev, MAC_STA_INVALID_PARAMETER);
+		reqReply(MAC_TXK_DISASSOC, buf, MAC_STA_INVALID_PARAMETER);
 		return;
 	}
 
-	hdrInit(&h, dev.addrMode == ZB_ADDR_64BIT_DEV ? 0xCC63 : 0xC863, g_zbMacPib.panId, 0);
-	addrToTl(&h.dst, &dev);
-	ownAddr(&own);
-	addrToTl(&h.src, &own);
+	mac_cmdHdr(&h, dev.addrMode == ZB_ADDR_64BIT_DEV ? 0xCC63 : 0xC863, g_zbMacPib.panId, 0,
+		   &dev);
 	p[0] = MAC_CMD_DISASSOCIATION_NOTIFICATION;
 	p[1] = reason;
 
@@ -968,7 +837,7 @@ void mac_disassocReq(zb_buf_t *buf)
 		}
 		st = mac_indirectAdd(&f, dev.addrMode, addr);
 		if (st != MAC_SUCCESS) {
-			disassocConfirm(buf, pan, &dev, st);
+			reqReply(MAC_TXK_DISASSOC, buf, st);
 		}
 		return;
 	}
@@ -977,26 +846,61 @@ void mac_disassocReq(zb_buf_t *buf)
 #endif
 	st = mac_cmdSend(&h, p, 2, MAC_TXK_DISASSOC, buf);
 	if (st != MAC_SUCCESS) {
-		disassocConfirm(buf, pan, &dev, st);
+		reqReply(MAC_TXK_DISASSOC, buf, st);
 	}
 }
 
 void mac_rxDisassoc(mac_rxFrame_t *rx)
 {
-	zb_mlme_disassociate_ind_t ind;
+	zb_mlme_disassociate_ind_t *ind = (zb_mlme_disassociate_ind_t *)rx->buf;
 
 	if (rx->payloadLen < 2 || rx->hdr.srcMode != ZB_ADDR_64BIT_DEV) {
 		zb_buf_free(rx->buf);
 		return;
 	}
-	memset(&ind, 0, sizeof(ind));
-	memcpy(ind.devAddress, rx->hdr.src.extAddr, sizeof(addrExt_t));
-	ind.disassociateReason = rx->payload[1];
-	*(zb_mlme_disassociate_ind_t *)rx->buf = ind;
+	{
+		u8 reason = rx->payload[1];
+
+		memset(ind, 0, sizeof(*ind));
+		memcpy(ind->devAddress, rx->hdr.src.extAddr, sizeof(addrExt_t));
+		ind->disassociateReason = reason;
+	}
 	mlmePost(MAC_MLME_DISASSOCIATE_IND, rx->buf);
 }
 
 /* ---- completions ----------------------------------------------------------- */
+
+/* What the request in buf asked for has ended: turns it into the confirm or
+ * the MLME-COMM-STATUS.indication. The request is read before it is written. */
+static void reqReply(u8 kind, zb_buf_t *buf, u8 status)
+{
+	addr_t dev;
+
+	if (kind == MAC_TXK_DISASSOC) {
+		zb_mlme_disassociate_req_t *r = (zb_mlme_disassociate_req_t *)buf;
+		zb_mlme_disassociate_conf_t *c = (zb_mlme_disassociate_conf_t *)buf;
+		u16 pan = r->devPanId;
+
+		dev = r->devAddr;
+		c->devPanId = pan;
+		c->devAddr = dev;
+		c->status = status;
+		mlmePost(MAC_MLME_DISASSOCIATE_CNF, buf);
+	}
+#if MLME_PARENT
+	else if (kind == MAC_TXK_ASSOC_RSP) {
+		addrExtSet(&dev, ((zb_mlme_associate_resp_t *)buf)->devAddress);
+		commStatus(buf, status, 1, g_zbMacPib.extAddress, &dev);
+	} else {
+		mac_mlme_orphan_resp_t *r = (mac_mlme_orphan_resp_t *)buf;
+		addrExt_t orphan; /* the indication is written over the request */
+
+		memcpy(orphan, r->orphanAddr, sizeof(addrExt_t));
+		addrShortSet(&dev, r->shortAddr);
+		commStatus(buf, status, 0, orphan, &dev);
+	}
+#endif
+}
 
 static int txOk(u8 status)
 {
@@ -1021,7 +925,7 @@ void mac_mlmeTxDone(const mac_txFrame_t *f, u8 status)
 			g_assoc.state = AS_REQ_WAIT;
 			timerStart(&g_assocTimer, respWaitMs());
 		} else {
-			assocFinish(status, MAC_SHORT_ADDR_NONE, NULL);
+			assocFail(status);
 		}
 		break;
 
@@ -1036,57 +940,30 @@ void mac_mlmeTxDone(const mac_txFrame_t *f, u8 status)
 			timerStart(&g_assocTimer, respWaitMs());
 			mac_rxStateUpdate();
 		} else {
-			assocFinish(status, MAC_SHORT_ADDR_NONE, NULL);
+			assocFail(status);
 		}
 		break;
 
 	case MAC_TXK_REALIGN:
-		if (!g_start.active) {
+		if (g_startBuf == NULL) {
 			break;
 		}
-		g_start.active = 0;
+		g_startBuf = NULL;
 		if (status == MAC_SUCCESS) {
-			startApply(g_start.panId, g_start.channel, g_start.page,
-				   g_start.beaconOrder, g_start.superframeOrder);
+			startApply((const zb_mac_mlme_start_req_t *)f->buf);
 		}
 		startReply(f->buf, status);
 		break;
 
 	case MAC_TXK_DISASSOC:
-		if (f->buf != NULL) {
-			zb_mlme_disassociate_req_t *r = (zb_mlme_disassociate_req_t *)f->buf;
-			u16 pan = r->devPanId;
-			addr_t dev = r->devAddr;
-
-			disassocConfirm(f->buf, pan, &dev, status);
-		}
-		break;
-
 #if MLME_PARENT
 	case MAC_TXK_ASSOC_RSP:
-		if (f->buf != NULL) {
-			zb_mlme_associate_resp_t *r = (zb_mlme_associate_resp_t *)f->buf;
-			addr_t child;
-			addr_t own;
-
-			addrExtSet(&child, r->devAddress);
-			ownAddr(&own);
-			commStatus(f->buf, status, 1, &own, &child);
-		}
-		break;
-
 	case MAC_TXK_ORPHAN_RSP:
+#endif
 		if (f->buf != NULL) {
-			mac_mlme_orphan_resp_t *r = (mac_mlme_orphan_resp_t *)f->buf;
-			addr_t orphan;
-			addr_t shortD;
-
-			addrExtSet(&orphan, r->orphanAddr);
-			addrShortSet(&shortD, r->shortAddr);
-			commStatus(f->buf, status, 0, &orphan, &shortD);
+			reqReply(f->kind, f->buf, status);
 		}
 		break;
-#endif
 
 	default:
 		/* Kinds of other modules never reach here. */
@@ -1098,15 +975,15 @@ void mac_mlmeTxDone(const mac_txFrame_t *f, u8 status)
 
 void mac_mlmeInit(void)
 {
-	timerStop(&g_scanTimer);
-	timerStop(&g_assocTimer);
-	g_scanTimer.cb = scanTimerCb;
-	g_scanTimer.data = NULL;
-	g_assocTimer.cb = assocTimerCb;
-	g_assocTimer.data = NULL;
+	ev_unon_timer(&g_scanTimer);
+	ev_unon_timer(&g_assocTimer);
+	g_scanTimer.cb = flagTimerCb;
+	g_scanTimer.data = &g_scan.dwellDone;
+	g_assocTimer.cb = flagTimerCb;
+	g_assocTimer.data = &g_assoc.timerFired;
 	memset(&g_assoc, 0, sizeof(g_assoc));
 	memset(&g_scan, 0, sizeof(g_scan));
-	memset(&g_start, 0, sizeof(g_start));
+	g_startBuf = NULL;
 	g_postCount = 0;
 }
 

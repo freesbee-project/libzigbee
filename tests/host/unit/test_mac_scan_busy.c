@@ -35,7 +35,8 @@ int main(void)
 	static zb_buf_t buf;
 	zb_mac_mlme_scan_req_t *r = (zb_mac_mlme_scan_req_t *)buf.buf;
 
-	g_scanTimer.cb = scanTimerCb;
+	g_scanTimer.cb = flagTimerCb;
+	g_scanTimer.data = &g_scan.dwellDone;
 	r->scanChannels = 1ul << 15;
 	r->scanType = ACTIVE_SCAN;
 	r->scanDuration = 3;

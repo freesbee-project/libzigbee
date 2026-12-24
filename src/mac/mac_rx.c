@@ -81,55 +81,19 @@ static void mac_rxCommand(mac_rxFrame_t *rx)
 		return;
 	}
 
-	switch (id) {
-	case MAC_CMD_ASSOC_REQ:
-#if ZB_ED_ROLE
-		mac_rxDrop(rx);
-#else
-		mac_rxAssocReq(rx);
-#endif
-		break;
-	case MAC_CMD_ASSOC_RSP:
-		mac_rxAssocRsp(rx);
-		break;
-	case MAC_CMD_DISASSOC:
-		mac_rxDisassoc(rx);
-		break;
-	case MAC_CMD_DATA_REQ:
-#if ZB_ED_ROLE
-		mac_rxDrop(rx);
-#else
-		mac_rxDataReq(rx);
-#endif
-		break;
-	case MAC_CMD_PAN_CONFLICT:
-#if ZB_COORDINATOR_ROLE
-		mac_rxPanConflict(rx);
-#else
-		mac_rxDrop(rx);
-#endif
-		break;
-	case MAC_CMD_ORPHAN:
-#if ZB_ED_ROLE
-		mac_rxDrop(rx);
-#else
-		mac_rxOrphan(rx);
-#endif
-		break;
-	case MAC_CMD_BEACON_REQ:
-#if ZB_ED_ROLE
-		mac_rxDrop(rx);
-#else
-		mac_rxBeaconReq(rx);
-#endif
-		break;
-	case MAC_CMD_REALIGN:
-		mac_rxRealign(rx);
-		break;
-	default:
-		/* Unknown command. */
-		mac_rxDrop(rx);
-		break;
+	{
+		/* Indexed by the command identifier. A handler frees what its role
+		 * does not take. */
+		static void (*const handler[])(mac_rxFrame_t *) = {
+			mac_rxAssocReq,    mac_rxAssocRsp, mac_rxDisassoc,  mac_rxDataReq,
+			mac_rxPanConflict, mac_rxOrphan,   mac_rxBeaconReq, mac_rxRealign,
+		};
+
+		if (id >= MAC_CMD_ASSOC_REQ && id <= MAC_CMD_REALIGN) {
+			handler[id - MAC_CMD_ASSOC_REQ](rx);
+		} else {
+			mac_rxDrop(rx);
+		}
 	}
 }
 
@@ -143,23 +107,16 @@ static void mac_rxTask(void *arg)
 	u8 len = (u8)ZB_RADIO_ACTUAL_PAYLOAD_LEN(p);
 	mac_rxFrame_t rx;
 
-	if (len < 2) {
-		zb_buf_free(buf);
-		return;
-	}
-
 	rx.buf = buf;
 	rx.frame = p + ZB_RADIO_RX_HDR_LEN;
 	/* The check sequence is not part of the header. */
-	if (!mac_hdrParse(&rx.hdr, rx.frame, (u8)(len - 2))) {
-		zb_buf_free(buf);
-		return;
+	if (len < 2 || !mac_hdrParse(&rx.hdr, rx.frame, (u8)(len - 2))) {
+		goto drop;
 	}
 	rx.payload = rx.frame + rx.hdr.len;
 	rx.payloadLen = (u8)(len - 2 - rx.hdr.len);
 	if (rx.payloadLen == 0) {
-		mac_rxDrop(&rx);
-		return;
+		goto drop;
 	}
 
 	rx.rssi = buf->hdr.rssi;
@@ -179,17 +136,15 @@ static void mac_rxTask(void *arg)
 		mac_rxBeacon(&rx);
 		break;
 	case MAC_FRAME_TYPE_DATA:
-		if (mac_mlmeScanning()) {
-			mac_rxDrop(&rx);
-		} else {
-			mac_rxData(&rx);
-		}
+		mac_rxData(&rx); /* discards during a scan */
 		break;
 	case MAC_FRAME_TYPE_COMMAND:
 		mac_rxCommand(&rx);
 		break;
 	default:
-		mac_rxDrop(&rx);
-		break;
+		goto drop;
 	}
+	return;
+drop:
+	zb_buf_free(buf);
 }

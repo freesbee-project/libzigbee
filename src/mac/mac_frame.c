@@ -187,8 +187,7 @@ _attribute_ram_code_ u8 *zb_macDataFilter(u8 *macPld, u8 len, u8 *needDrop, u8 *
 	/* Length impossible. Nothing is read before this check. */
 	if (len < MAC_FILTER_MIN_LEN || len > MAC_FILTER_MAX_LEN) {
 		g_sysDiags.phyLengthError++;
-		*needDrop = 1;
-		return NULL;
+		goto drop;
 	}
 
 	fcf = zbi_get16(macPld);
@@ -198,30 +197,26 @@ _attribute_ram_code_ u8 *zb_macDataFilter(u8 *macPld, u8 len, u8 *needDrop, u8 *
 	if (type == MAC_FRAME_TYPE_ACK) {
 		if (len == MAC_ACK_FRAME_LEN && mac_txAckAwaited()) {
 			*ackPkt = 1;
-		} else {
-			*needDrop = 1;
+			return NULL;
 		}
-		return NULL;
+		goto drop;
 	}
 
 	if (type > MAC_FRAME_TYPE_COMMAND || (fcf & MAC_FCF_SEC) != 0 ||
 	    MAC_FCF_VERSION(fcf) >= 2) {
-		*needDrop = 1;
-		return NULL;
+		goto drop;
 	}
 
 	dstMode = MAC_FCF_DSTMODE(fcf);
 	srcMode = MAC_FCF_SRCMODE(fcf);
 	if (dstMode == MAC_ADDR_RESERVED || srcMode == MAC_ADDR_RESERVED) {
-		*needDrop = 1;
-		return NULL;
+		goto drop;
 	}
 
 	/* The header announced by the frame control field, plus the check
 	 * sequence, must fit in len. From here on every field lies inside len. */
 	if (len < tl_zbMacHdrSize(fcf) + MAC_FCS_FIELD_LEN) {
-		*needDrop = 1;
-		return NULL;
+		goto drop;
 	}
 
 	/* Field positions: see mac.md 3.1. */
@@ -243,8 +238,7 @@ _attribute_ram_code_ u8 *zb_macDataFilter(u8 *macPld, u8 len, u8 *needDrop, u8 *
 	/* Beacon: no destination, a source, and the low frame control octet 0. */
 	if (type == MAC_FRAME_TYPE_BEACON) {
 		if (macPld[0] != 0 || dstMode != ZB_ADDR_NO_ADDR || srcMode == ZB_ADDR_NO_ADDR) {
-			*needDrop = 1;
-			return NULL;
+			goto drop;
 		}
 		return srcAddrField;
 	}
@@ -259,8 +253,7 @@ _attribute_ram_code_ u8 *zb_macDataFilter(u8 *macPld, u8 len, u8 *needDrop, u8 *
 #else
 		(void)srcPanField;
 #endif
-		*needDrop = 1;
-		return NULL;
+		goto drop;
 	}
 
 	/* Destination PAN: 0xFFFF or ours. */
@@ -268,8 +261,7 @@ _attribute_ram_code_ u8 *zb_macDataFilter(u8 *macPld, u8 len, u8 *needDrop, u8 *
 		u16 dstPan = zbi_get16(dstPanField);
 
 		if (dstPan != MAC_BCAST_SHORT && dstPan != g_zbMacPib.panId) {
-			*needDrop = 1;
-			return NULL;
+			goto drop;
 		}
 	}
 
@@ -278,13 +270,14 @@ _attribute_ram_code_ u8 *zb_macDataFilter(u8 *macPld, u8 len, u8 *needDrop, u8 *
 		u16 dst = zbi_get16(dstAddrField);
 
 		if (dst != MAC_BCAST_SHORT && dst != g_zbMacPib.shortAddress) {
-			*needDrop = 1;
-			return NULL;
+			goto drop;
 		}
 	} else if (!extAddrEqual(dstAddrField, g_zbMacPib.extAddress)) {
-		*needDrop = 1;
-		return NULL;
+		goto drop;
 	}
 
 	return srcAddrField;
+drop:
+	*needDrop = 1;
+	return NULL;
 }

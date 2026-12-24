@@ -25,15 +25,12 @@ enum {
 
 struct mac_trans_s {
 	mac_trans_t *next;
-	zb_buf_t *buf;
-	u8 *frame; /* the copy, directly behind this structure */
-	u8 len;
-	u8 kind; /* mac_txKind_e */
+	mac_txFrame_t f; /* the copy of the frame lies directly behind */
+	u16 remaining;   /* whole seconds until expiry */
 	u8 addrMode;
 	u8 state;   /* TRANS_* */
 	u8 expired; /* lifetime over; decided when the frame is idle */
 	u8 addr[sizeof(addrExt_t)];
-	u16 remaining; /* whole seconds until expiry */
 } _attribute_aligned_(4);
 
 /* Oldest first. Written in main context, read in the radio interrupt; main
@@ -72,7 +69,6 @@ static _attribute_ram_code_ void transUnlink(mac_trans_t *t)
 	if (*pp) {
 		*pp = t->next;
 	}
-	t->next = NULL;
 }
 
 /* Lifetime in whole seconds (mac.md 8.2). */
@@ -122,7 +118,7 @@ _attribute_ram_code_ u8 tl_zbMacPendingDataCheck(u8 addrMode, u8 *address, u8 se
 u8 mac_indirectAdd(const mac_txFrame_t *f, u8 addrMode, const u8 *addr)
 {
 	mac_trans_t *t;
-	mac_trans_t *x;
+	mac_trans_t **tail;
 	u16 count = 0;
 	u32 r;
 
@@ -132,11 +128,10 @@ u8 mac_indirectAdd(const mac_txFrame_t *f, u8 addrMode, const u8 *addr)
 		return MAC_STA_INVALID_PARAMETER;
 	}
 
-	r = drv_disable_irq();
-	for (x = transHead; x; x = x->next) {
+	/* Only main context changes the links: no mask is needed to walk them. */
+	for (tail = &transHead; *tail; tail = &(*tail)->next) {
 		count++;
 	}
-	drv_restore_irq(r);
 	if (count >= ZB_MAC_PENDING_TRANS_QUEUE_SIZE) {
 		return MAC_STA_TRANSACTION_OVERFLOW;
 	}
@@ -145,11 +140,10 @@ u8 mac_indirectAdd(const mac_txFrame_t *f, u8 addrMode, const u8 *addr)
 	if (t == NULL) {
 		return MAC_STA_TRANSACTION_OVERFLOW;
 	}
-	t->frame = (u8 *)(t + 1);
-	memcpy(t->frame, f->frame, f->len);
-	t->len = f->len;
-	t->kind = f->kind;
-	t->buf = f->buf;
+	t->f = *f;
+	t->f.frame = (u8 *)(t + 1);
+	t->f.trans = t;
+	memcpy(t->f.frame, f->frame, f->len);
 	t->addrMode = addrMode;
 	memset(t->addr, 0, sizeof t->addr);
 	memcpy(t->addr, addr, addrLen(addrMode));
@@ -159,15 +153,7 @@ u8 mac_indirectAdd(const mac_txFrame_t *f, u8 addrMode, const u8 *addr)
 	t->next = NULL;
 
 	r = drv_disable_irq();
-	if (transHead == NULL) {
-		transHead = t;
-	} else {
-		x = transHead;
-		while (x->next) {
-			x = x->next;
-		}
-		x->next = t;
-	}
+	*tail = t;
 	drv_restore_irq(r);
 	return MAC_SUCCESS;
 }
@@ -204,18 +190,11 @@ bool mac_indirectTxDone(const mac_txFrame_t *f, u8 status)
  * the copy; for data it is the request buffer. */
 static void transConfirm(mac_trans_t *t, u8 status)
 {
-	mac_txFrame_t f;
-
-	if (t->kind == MAC_TXK_DATA) {
-		mac_dataConfirm(t->buf, status, TRANS_RSSI_NONE);
+	if (t->f.kind == MAC_TXK_DATA) {
+		mac_dataConfirm(t->f.buf, status, TRANS_RSSI_NONE);
 		return;
 	}
-	f.frame = t->frame;
-	f.len = t->len;
-	f.kind = t->kind;
-	f.buf = t->buf;
-	f.trans = NULL;
-	mac_mlmeTxDone(&f, status);
+	mac_mlmeTxDone(&t->f, status);
 }
 
 /* The first transaction that has expired and is not being sent, unlinked. */
@@ -266,8 +245,6 @@ static void sendAnnounced(u8 mode, const u8 *addr)
 	mac_trans_t *x;
 	u16 count = 0;
 	bool busy = 0;
-	mac_txFrame_t f;
-	u8 st;
 	u32 r = drv_disable_irq();
 
 	for (x = transHead; x; x = x->next) {
@@ -291,21 +268,13 @@ static void sendAnnounced(u8 mode, const u8 *addr)
 	/* The pending bit says the child has more data (mac.md 8.2). The copy
 	 * keeps its sequence number. */
 	if (count > 1) {
-		t->frame[0] |= FCF_LOW_PENDING;
+		t->f.frame[0] |= FCF_LOW_PENDING;
 	} else {
-		t->frame[0] &= (u8)~FCF_LOW_PENDING;
+		t->f.frame[0] &= (u8)~FCF_LOW_PENDING;
 	}
 
-	f.frame = t->frame;
-	f.len = t->len;
-	f.kind = t->kind;
-	f.buf = t->buf;
-	f.trans = t;
-	st = mac_txEnqueue(&f);
-	if (st != MAC_SUCCESS) {
-		r = drv_disable_irq();
-		t->state = TRANS_WAITING;
-		drv_restore_irq(r);
+	if (mac_txEnqueue(&t->f) != MAC_SUCCESS) {
+		t->state = TRANS_WAITING; /* one byte: no mask needed */
 	}
 }
 

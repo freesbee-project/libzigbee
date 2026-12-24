@@ -75,13 +75,13 @@ int main(void)
 	CHECK(sent == own.buf && mac_txInFlight() && assessed == 1 && delays == 0);
 
 	/* The retransmission waits before its assessment. */
-	s_fail = MAC_TXF_NOACK;
-	s_state = MAC_TX_RETRY;
+	s_tx.fail = MAC_TXF_NOACK;
+	s_tx.state = MAC_TX_RETRY;
 	mac_txAttemptFailed();
 	CHECK(assessed == 1 && delays == 1);
 
-	s_state = MAC_TX_IDLE;
-	s_txHead++;
+	s_tx.state = MAC_TX_IDLE;
+	s_tx.txHead++;
 	scanning = FALSE;
 	mac_trigger_tx(NULL);
 	CHECK(sent == a);

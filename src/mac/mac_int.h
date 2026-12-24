@@ -43,14 +43,14 @@
 /* A parsed header. Addresses are copied out of the frame. */
 typedef struct {
 	u16 fcf;
-	u8 seq;
-	u8 dstMode;
-	u8 srcMode;
 	u16 dstPan;
 	u16 srcPan; /* dstPan when compressed */
+	u8 seq;
+	u8 len; /* header length */
 	tl_zb_addr_t dst;
 	tl_zb_addr_t src;
-	u8 len; /* header length */
+	u8 dstMode;
+	u8 srcMode;
 } _attribute_aligned_(4) mac_hdr_t;
 
 #define MAC_FCF_TYPE(f)    ((f) & 7)
@@ -87,11 +87,11 @@ typedef enum {
 typedef struct mac_trans_s mac_trans_t; /* indirect transaction */
 
 typedef struct {
-	u8 *frame; /* header and payload, no FCS */
-	u8 len;
-	u8 kind;            /* mac_txKind_e */
+	u8 *frame;          /* header and payload, no FCS */
 	zb_buf_t *buf;      /* owning buffer, may be NULL */
 	mac_trans_t *trans; /* NULL for a direct frame */
+	u8 len;
+	u8 kind; /* mac_txKind_e */
 } _attribute_aligned_(4) mac_txFrame_t;
 
 /* Queue a frame; sequence number and acknowledgement request are read from
@@ -118,6 +118,7 @@ u8 *mac_cmdFrameGet(void);
 void mac_cmdFrameRelease(void);
 /* Header from the PIB for the forms of mac.md 3.3, then queue the frame in
  * the command buffer. h->seq is filled in. */
+void mac_cmdHdr(mac_hdr_t *h, u16 fcf, u16 dstPan, u16 srcPan, const addr_t *dst);
 u8 mac_cmdSend(mac_hdr_t *h, const u8 *payload, u8 len, u8 kind, zb_buf_t *buf);
 
 /* ---- receive (mac_rx.c, mac_data.c, mac_mlme.c) ------------------------ */
@@ -125,13 +126,13 @@ u8 mac_cmdSend(mac_hdr_t *h, const u8 *payload, u8 len, u8 kind, zb_buf_t *buf);
 /* A received frame in main context. The handler owns buf. */
 typedef struct {
 	zb_buf_t *buf;
-	mac_hdr_t hdr;
 	u8 *frame; /* first octet of the MAC header */
 	u8 *payload;
+	u32 timestamp;
+	mac_hdr_t hdr;
 	u8 payloadLen;
 	u8 lqi;
 	s8 rssi;
-	u32 timestamp;
 } _attribute_aligned_(4) mac_rxFrame_t;
 
 void mac_rxData(mac_rxFrame_t *rx);        /* mac_data.c */
@@ -154,6 +155,7 @@ void mac_pollWindowOpen(void);
 void mac_pollWindowClose(void);
 void mac_beaconDone(u8 status);
 void mac_dataInit(void);
+void mac_frameTotalWaitUpdate(void);
 void mac_dataPoll(void); /* window and beacon timeouts */
 
 /* ---- management (mac_mlme.c) ------------------------------------------- */
