@@ -333,16 +333,21 @@ static int joinWaitCb(void *data)
 
 /* Puts the parent into the address map and the neighbour table. ne holds
  * depth, device type and LQI. Ends the join when a table is full. */
-static bool parentAdd(u16 shortAddr, u8 *ext, tl_zb_normal_neighbor_entry_t *ne)
+static bool parentAdd(u16 shortAddr, u8 *ext, u8 deviceType, u8 lqi, u8 depth)
 {
+	tl_zb_normal_neighbor_entry_t ne;
 	u16 ref = 0;
 
 	if (tl_zbNwkAddrMapAdd(shortAddr, ext, &ref) == NWK_STATUS_SUCCESS) {
-		ne->addrmapIdx = ref;
-		ne->relationship = NEIGHBOR_IS_PARENT;
-		ne->rxOnWhileIdle = g_zbMacPib.rxOnWhenIdle;
-		ne->outgoingCost = nwk_linkCost(ne);
-		if (tl_zbNeighborTableUpdate(ne, 0) != NULL) {
+		memset(&ne, 0, sizeof ne);
+		ne.deviceType = deviceType;
+		ne.lqi = lqi;
+		ne.depth = depth;
+		ne.addrmapIdx = ref;
+		ne.relationship = NEIGHBOR_IS_PARENT;
+		ne.rxOnWhileIdle = g_zbMacPib.rxOnWhenIdle;
+		ne.outgoingCost = nwk_linkCost(&ne);
+		if (tl_zbNeighborTableUpdate(&ne, 0) != NULL) {
 			return TRUE;
 		}
 	}
@@ -416,16 +421,11 @@ static void assocNext(void)
 static void assocSucceeded(const zb_mlme_associate_conf_t *c)
 {
 	tl_zb_addition_neighbor_entry_t *ad = g_join.cand;
-	tl_zb_normal_neighbor_entry_t ne;
 	addrExt_t pext;
 	u8 depth;
 
 	memcpy(pext, c->parentAddress, sizeof(addrExt_t));
-	memset(&ne, 0, sizeof ne);
-	ne.deviceType = ad->deviceType;
-	ne.lqi = ad->lqi;
-	ne.depth = ad->depth;
-	if (!parentAdd(ad->shortAddr, pext, &ne)) {
+	if (!parentAdd(ad->shortAddr, pext, ad->deviceType, ad->lqi, ad->depth)) {
 		return;
 	}
 
@@ -480,7 +480,6 @@ static void orphanDone(u8 status, u32 unscanned)
 	u16 parentShort;
 	addrExt_t parentExt;
 	tl_zb_normal_neighbor_entry_t *prev = nwk_parentGet();
-	tl_zb_normal_neighbor_entry_t ne;
 	bool changed;
 
 	if (status != MAC_SUCCESS) {
@@ -512,10 +511,9 @@ static void orphanDone(u8 status, u32 unscanned)
 	if (changed && prev != NULL) {
 		tl_zbNeighborTableDelete(prev);
 	}
-	memset(&ne, 0, sizeof ne);
-	ne.deviceType = parentShort == 0 ? NWK_DEVICE_TYPE_COORDINATOR : NWK_DEVICE_TYPE_ROUTER;
-	ne.depth = parentShort == 0 ? 0 : parentDepth;
-	if (!parentAdd(parentShort, parentExt, &ne)) {
+	if (!parentAdd(parentShort, parentExt,
+		       parentShort == 0 ? NWK_DEVICE_TYPE_COORDINATOR : NWK_DEVICE_TYPE_ROUTER, 0,
+		       parentShort == 0 ? 0 : parentDepth)) {
 		return;
 	}
 	g_zbMacPib.coordShortAddress = parentShort;
@@ -598,7 +596,6 @@ static void rejoinRspSolicited(nwk_rx_t *rx, const nwkCmd_t *cmd)
 {
 	tl_zb_addition_neighbor_entry_t *c = g_join.cand;
 	tl_zb_normal_neighbor_entry_t *prev;
-	tl_zb_normal_neighbor_entry_t ne;
 	addrExt_t parentExt;
 	addrExt_t ownExt;
 	u16 newAddr = cmd->rejoinRsp.nwkAddr;
@@ -638,11 +635,7 @@ static void rejoinRspSolicited(nwk_rx_t *rx, const nwkCmd_t *cmd)
 	if (changed && prev != NULL) {
 		tl_zbNeighborTableDelete(prev);
 	}
-	memset(&ne, 0, sizeof ne);
-	ne.deviceType = c->deviceType;
-	ne.lqi = c->lqi;
-	ne.depth = c->depth;
-	if (!parentAdd(c->shortAddr, parentExt, &ne)) {
+	if (!parentAdd(c->shortAddr, parentExt, c->deviceType, c->lqi, c->depth)) {
 		return;
 	}
 
