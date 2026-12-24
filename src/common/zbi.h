@@ -5,6 +5,20 @@
 
 #include "tl_common.h"
 #include "zb_common.h"
+#include "tl_zb_mac.h"
+#include "nwk_ctx.h"
+#include "aps_api.h"
+#include "security_service.h"
+#include "zdo_api.h"
+
+/* The library defines these objects, so it can align them. With -fpack-struct
+ * the compiler otherwise reads every member of an SDK type byte by byte. */
+extern zb_info_t g_zbInfo _attribute_aligned_(4);
+extern nwk_ctx_t g_zbNwkCtx _attribute_aligned_(4);
+extern tl_zb_mac_ctx_t g_zbMacCtx _attribute_aligned_(4);
+extern aps_pib_attributes_t aps_ib _attribute_aligned_(4);
+extern ss_info_base_t ss_ib _attribute_aligned_(4);
+extern zdo_attrCfg_t zdo_cfg_attributes _attribute_aligned_(4);
 
 /* ZB_ROUTER_ROLE is set for the router and the coordinator library,
  * ZB_COORDINATOR_ROLE for the coordinator, ZB_ED_ROLE for the end device.

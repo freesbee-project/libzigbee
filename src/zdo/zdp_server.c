@@ -744,7 +744,7 @@ typedef struct {
 	u16 in[ZDP_EDB_CLUSTER_MAX];
 	u8 nOut;
 	u16 out[ZDP_EDB_CLUSTER_MAX];
-} edbReq_t;
+} _attribute_aligned_(4) edbReq_t;
 
 /* One Bind_req or Unbind_req to send: source device, cluster, destination. */
 typedef struct {
@@ -754,7 +754,7 @@ typedef struct {
 	u16 cluster;
 	addrExt_t dstIeee;
 	u8 dstEp;
-} edbJob_t;
+} _attribute_aligned_(4) edbJob_t;
 
 enum {
 	EDB_IDLE,

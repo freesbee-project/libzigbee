@@ -53,7 +53,7 @@ typedef struct {
 	u8 block;
 	u8 ackBits;
 	u8 hdrLen; /* up to the auxiliary header */
-} aps_hdr_t;
+} _attribute_aligned_(4) aps_hdr_t;
 
 /* FALSE when len is shorter than the frame control announces. */
 bool aps_hdrParse(aps_hdr_t *h, const u8 *p, u8 len);

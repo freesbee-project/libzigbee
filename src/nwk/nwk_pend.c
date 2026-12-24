@@ -21,7 +21,7 @@ typedef struct {
 	bool used;
 	bool relayed; /* not an own frame */
 	u16 macSrc;   /* MAC sender of a relayed frame */
-} pend_t;
+} _attribute_aligned_(4) pend_t;
 
 static pend_t pend[PEND_NUM];
 static u32 pendSeq;

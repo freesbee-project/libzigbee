@@ -672,7 +672,7 @@ static struct {
 	u8 countdown;
 	bool broadcast;
 	u8 dst[SS_IEEE_LEN];
-} s_upd;
+} _attribute_aligned_(4) s_upd;
 
 /* A Switch-Key requested by the application awaits its confirm. */
 static bool s_appSwitch;

@@ -66,7 +66,7 @@ static struct {
 	u8 left;     /* scans not yet started */
 	u16 spacing; /* ms between scans */
 	nwkDiscoveryUserCb_t cb;
-} disc;
+} _attribute_aligned_(4) disc;
 
 static struct {
 	u32 mask;
@@ -77,7 +77,7 @@ static struct {
 	u8 k;          /* backoffs done in the current cycle */
 	u8 lastStatus; /* status of the last attempt */
 	bool endPending;
-} rb;
+} _attribute_aligned_(4) rb;
 
 /* ---- helpers ------------------------------------------------------------ */
 

@@ -147,7 +147,7 @@ static struct {
 	u16 addr;
 	u8 cnt;
 	u8 clock; /* 0: free */
-} dupOthers[DUP_OTHERS];
+} _attribute_aligned_(4) dupOthers[DUP_OTHERS];
 
 static bool dupOther(u16 addr, u8 counter, u8 life)
 {

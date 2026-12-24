@@ -122,7 +122,7 @@ typedef struct {
 	u8 len;
 	u8 handle; /* APS handle (< 0xc0) or nwk_internal_handle_t */
 	u8 flags;
-} nwk_frame_t;
+} _attribute_aligned_(4) nwk_frame_t;
 
 /* Build header, secure and hand the frame to the MAC for next hop macDst
  * (0xffff: broadcast). Indirect for a sleeping own child. Consumes f->buf;
@@ -174,7 +174,7 @@ typedef struct {
 	u32 timestamp;
 	bool secured;
 	bool unicast; /* MAC unicast */
-} nwk_rx_t;
+} _attribute_aligned_(4) nwk_rx_t;
 
 /* The hook of tl_nwkDataIndRegister, or NULL (nwk.c). */
 extern nwkDataIndCb_t nwk_dataIndCb;

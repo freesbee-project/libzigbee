@@ -51,7 +51,7 @@ typedef struct {
 	tl_zb_addr_t dst;
 	tl_zb_addr_t src;
 	u8 len; /* header length */
-} mac_hdr_t;
+} _attribute_aligned_(4) mac_hdr_t;
 
 #define MAC_FCF_TYPE(f)    ((f) & 7)
 #define MAC_FCF_SEC        0x0008
@@ -92,7 +92,7 @@ typedef struct {
 	u8 kind;            /* mac_txKind_e */
 	zb_buf_t *buf;      /* owning buffer, may be NULL */
 	mac_trans_t *trans; /* NULL for a direct frame */
-} mac_txFrame_t;
+} _attribute_aligned_(4) mac_txFrame_t;
 
 /* Queue a frame; sequence number and acknowledgement request are read from
  * the frame. MAC_SUCCESS, MAC_STA_NO_RESOURCES or MAC_STA_FRAME_TOO_LONG;
@@ -132,7 +132,7 @@ typedef struct {
 	u8 lqi;
 	s8 rssi;
 	u32 timestamp;
-} mac_rxFrame_t;
+} _attribute_aligned_(4) mac_rxFrame_t;
 
 void mac_rxData(mac_rxFrame_t *rx);        /* mac_data.c */
 void mac_rxBeacon(mac_rxFrame_t *rx);      /* mac_data.c */

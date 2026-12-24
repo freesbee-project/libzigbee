@@ -46,7 +46,7 @@ typedef struct {
 	bool group;
 	bool replied;
 	bool waiting; /* a relayed request has not been sent yet */
-} rdisc_t;
+} _attribute_aligned_(4) rdisc_t;
 
 static rdisc_t rdisc[RDISC_NUM];
 static u8 rreqSeq; /* identifier of the last own request */

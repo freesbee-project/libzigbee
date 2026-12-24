@@ -11,7 +11,7 @@ typedef struct {
 	u8 *wptr;
 	u8 *rptr;
 	u8 depth;
-} taskq_ref_t;
+} _attribute_aligned_(4) taskq_ref_t;
 
 /* The layer queues TL_Q_MAC2NWK .. TL_Q_NWK2HIGH. Index i is layerQueue[i - 1]. */
 static tl_zbtaskq_stack_t layerQueue[TL_Q_TYPE_MAX - 1];

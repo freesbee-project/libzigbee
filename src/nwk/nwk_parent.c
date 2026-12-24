@@ -26,7 +26,7 @@
 typedef struct {
 	zb_buf_t *buf; /* NULL when free */
 	nlme_join_ind_t ind;
-} nwkRejoinSlot_t;
+} _attribute_aligned_(4) nwkRejoinSlot_t;
 
 static nwkRejoinSlot_t rejoinSlot[NWK_REJOIN_SLOTS];
 
@@ -319,7 +319,7 @@ typedef struct {
 	bool used;
 	u16 addr;
 	u32 left; /* seconds */
-} nwkUnknownPoll_t;
+} _attribute_aligned_(4) nwkUnknownPoll_t;
 
 static nwkUnknownPoll_t unknownPoll[NWK_UNKNOWN_POLL_SLOTS];
 

@@ -58,7 +58,7 @@ typedef struct {
 	u8 respGot;      /* response accepted while the request was queued */
 	u8 pollInFlight; /* a poll of an earlier association is still queued */
 	u8 timerFired;
-} mac_assoc_t;
+} _attribute_aligned_(4) mac_assoc_t;
 
 typedef struct {
 	zb_buf_t *buf; /* request buffer, which receives the confirm */
@@ -79,7 +79,7 @@ typedef struct {
 	u8 reqPending;    /* the request of this channel is not queued yet */
 	u8 switchPending; /* the next channel waits for a frame on the air */
 	u8 reqTries;
-} mac_scan_t;
+} _attribute_aligned_(4) mac_scan_t;
 
 typedef struct {
 	zb_buf_t *buf; /* request buffer of the pending start */
@@ -89,7 +89,7 @@ typedef struct {
 	u8 beaconOrder;
 	u8 superframeOrder;
 	u8 active;
-} mac_start_t;
+} _attribute_aligned_(4) mac_start_t;
 
 static mac_assoc_t g_assoc;
 static mac_scan_t g_scan;
@@ -100,7 +100,7 @@ static ev_timer_event_t g_assocTimer;
 static struct {
 	zb_buf_t *buf;
 	u8 prim;
-} g_postQ[MLME_POST_SLOTS];
+} _attribute_aligned_(4) g_postQ[MLME_POST_SLOTS];
 static u8 g_postCount;
 
 /* ---- timers --------------------------------------------------------------- */

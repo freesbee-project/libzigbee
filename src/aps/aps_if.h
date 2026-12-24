@@ -18,7 +18,7 @@ typedef struct {
 	bool ackRequest;
 	bool noRouteDiscovery;
 	u8 radius; /* 0: NWK default */
-} aps_cmdReq_t;
+} _attribute_aligned_(4) aps_cmdReq_t;
 
 /* Build the APS command frame of req into out; returns its length, 0 when it
  * cannot be secured. out holds at least 2 + SS_APS_AUX_MAX + len + 4 octets.

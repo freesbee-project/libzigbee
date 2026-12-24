@@ -40,7 +40,7 @@ typedef struct {
 	u8 devType;
 	u8 rel;
 	bool used;
-} nbRec_t;
+} _attribute_aligned_(4) nbRec_t;
 
 typedef bool (*nvMatch_t)(const u8 *rec, const void *key);
 

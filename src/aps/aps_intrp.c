@@ -39,7 +39,7 @@ static struct {
 	u8 dstEp;
 	u16 cluster;
 	u8 apsCnt;
-} intrpPending[INTRP_PENDING];
+} _attribute_aligned_(4) intrpPending[INTRP_PENDING];
 
 /* The oldest slot is reused when all are busy. */
 static u8 intrpNext;

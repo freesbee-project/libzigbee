@@ -60,7 +60,7 @@ typedef struct {
 	u16 dstShort;
 	addrExt_t dstExt;
 	tl_zb_addr_t dstAddr;
-} fragTx_t;
+} _attribute_aligned_(4) fragTx_t;
 
 static fragTx_t tx;
 static ev_timer_event_t txStepEvt;
@@ -461,7 +461,7 @@ typedef struct {
 	bool winAcked; /* the window was acknowledged once */
 	u8 got[FRAG_MAX_BLOCKS / 8 + 1];
 	u8 *ev; /* event buffer: indication, length, ASDU */
-} fragRx_t;
+} _attribute_aligned_(4) fragRx_t;
 
 static fragRx_t rx;
 static ev_timer_event_t rxEvt;

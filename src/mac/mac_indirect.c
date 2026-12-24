@@ -34,7 +34,7 @@ struct mac_trans_s {
 	u8 expired; /* lifetime over; decided when the frame is idle */
 	u8 addr[sizeof(addrExt_t)];
 	u16 remaining; /* whole seconds until expiry */
-};
+} _attribute_aligned_(4);
 
 /* Oldest first. Written in main context, read in the radio interrupt; main
  * context changes it only with interrupts masked. */

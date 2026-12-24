@@ -120,7 +120,7 @@ typedef struct {
 	u8 childIdx;       /* next neighbour table index for those copies */
 	u8 heardNum;
 	u16 heard[TL_ZB_NEIGHBOR_TABLE_NUM]; /* neighbours that relayed the frame */
-} brcPriv_t;
+} _attribute_aligned_(4) brcPriv_t;
 
 static brcPriv_t brcPriv[NWK_BRC_TRANSTBL_NUM];
 static ev_timer_event_t brcTimer;

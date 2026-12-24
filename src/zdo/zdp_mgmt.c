@@ -50,7 +50,7 @@ typedef struct {
 	u32 mask;
 	u8 duration;
 	u8 runsLeft;
-} nwkUpdScan_t;
+} _attribute_aligned_(4) nwkUpdScan_t;
 
 static nwkUpdScan_t nwkUpd;
 

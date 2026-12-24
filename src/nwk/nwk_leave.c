@@ -24,7 +24,7 @@ typedef struct {
 	u8 ext[EXT_ADDR_LEN];
 	bool rejoin;
 	bool used;
-} leaveSlot_t;
+} _attribute_aligned_(4) leaveSlot_t;
 
 static leaveSlot_t leaveSlots[LEAVE_SLOTS];
 

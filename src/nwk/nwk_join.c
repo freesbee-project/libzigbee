@@ -52,7 +52,7 @@ static struct {
 	u8 origChannel; /* own network before a rejoin */
 	u16 origPan;
 	u16 origShort;
-} g_join;
+} _attribute_aligned_(4) g_join;
 
 static ev_timer_event_t g_waitEvt; /* end of the rejoin response wait */
 static ev_timer_event_t g_pollEvt; /* data polls during the wait */

@@ -61,7 +61,7 @@ typedef struct {
 	bool nwkSecured;
 	bool apsSecured;
 	ss_apsSecInfo_t sec; /* valid when apsSecured */
-} ss_apsCmdInd_t;
+} _attribute_aligned_(4) ss_apsCmdInd_t;
 
 /* A command addressed to this device and accepted for its role (aps.md 7.6).
  * buf holds cmd and now belongs to security; ind is only valid in the call. */
@@ -85,7 +85,7 @@ typedef struct {
 	u8 capability;
 	u8 method; /* rejoinNwk_method_t */
 	bool secureRejoin;
-} ss_joinInfo_t;
+} _attribute_aligned_(4) ss_joinInfo_t;
 
 /* R C: a child joined or rejoined (ss.md 8.3). */
 void ss_deviceJoined(const ss_joinInfo_t *info);

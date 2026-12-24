@@ -53,7 +53,7 @@ typedef struct {
 	u32 mic;
 	const u8 *asdu;
 	u8 asduLen;
-} gpStubFrame_t;
+} _attribute_aligned_(4) gpStubFrame_t;
 
 /* One octet of a frame control field, from its bit structure. */
 static u8 gpFcOctet(gp_nwkHdrFrameCtrl_t fc)

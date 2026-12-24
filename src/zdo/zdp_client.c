@@ -25,7 +25,7 @@ typedef struct {
 	u32 stamp; /* order of registration, for replacing the oldest */
 	u8 tsn;
 	bool used;
-} zdp_cbEntry_t;
+} _attribute_aligned_(4) zdp_cbEntry_t;
 
 static zdp_cbEntry_t zdpCbTbl[ZDP_CB_NUM];
 static u32 zdpCbStamp;

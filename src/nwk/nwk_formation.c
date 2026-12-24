@@ -38,7 +38,7 @@ typedef struct {
 	u16 addr;
 	u16 panId;
 	u8 channel;
-} nwkFormation_t;
+} _attribute_aligned_(4) nwkFormation_t;
 
 static nwkFormation_t form;
 

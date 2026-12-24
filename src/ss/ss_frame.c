@@ -126,7 +126,7 @@ static struct {
 	u8 ext[EXT_ADDR_LEN];
 	u8 key[PREV_KEY_TAG];
 	u32 expected; /* 0: the place is free */
-} prevCnt[PREV_CNT_NUM];
+} _attribute_aligned_(4) prevCnt[PREV_CNT_NUM];
 static u8 prevNext;
 
 static u8 prevFind(const u8 *ext, const u8 *key)
