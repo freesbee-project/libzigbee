@@ -780,6 +780,7 @@ void tl_zbNwkNlmeJoinRequestHandler(void *arg)
 	nlme_join_req_t req __attribute__((aligned(4)));
 	u32 chans;
 	u8 status = NWK_STATUS_SUCCESS;
+	u8 scanType = ACTIVE_SCAN;
 
 	nwk_load(&req, buf->buf, sizeof req);
 	if (g_zbNwkCtx.state != NLME_STATE_IDLE || g_join.active) {
@@ -826,22 +827,18 @@ void tl_zbNwkNlmeJoinRequestHandler(void *arg)
 		 * association sets it per candidate. */
 		g_zbMacPib.rxOnWhenIdle = g_join.cap.rcvOnWhenIdle;
 	}
-	switch (req.rejoinNwk) {
-	case NLME_REJOIN_METHOD_ASSOCIATION:
+	if (req.rejoinNwk == NLME_REJOIN_METHOD_ASSOCIATION) {
 		assocNext();
-		break;
-	case NLME_REJOIN_METHOD_DIRECT:
+		return;
+	}
+	if (req.rejoinNwk == NLME_REJOIN_METHOD_DIRECT) {
 		g_zbNwkCtx.state = NLME_STATE_DIRECT_JOIN;
-		if (!joinScanPost(g_join.chans, ORPHAN_SCAN, g_join.scanDur)) {
-			joinFail(NWK_STATUS_INVALID_REQUEST);
-		}
-		break;
-	default: /* NLME_REJOIN_METHOD_REJOIN */
+		scanType = ORPHAN_SCAN;
+	} else {
 		rejoinStart();
-		if (!joinScanPost(g_join.chans, ACTIVE_SCAN, g_join.scanDur)) {
-			joinFail(NWK_STATUS_INVALID_REQUEST);
-		}
-		break;
+	}
+	if (!joinScanPost(g_join.chans, scanType, g_join.scanDur)) {
+		joinFail(NWK_STATUS_INVALID_REQUEST);
 	}
 }
 
