@@ -38,4 +38,9 @@ bool aps_relaySend(u16 dstAddr, const u8 *apdu, u8 len, u8 handle);
  * waited for the address. FALSE: nothing waited. */
 bool aps_nwkAddrRspReceived(const u8 *zdp, u8 len);
 
+/* Event-buffer form of an indication (aps.md 8.2): ind, the 16-bit ASDU
+ * length, then len octets of ASDU, which ind->asdu points to. Sets the length
+ * and pointer of ind and copies it in; asdu may be NULL. NULL: no buffer. */
+u8 *aps_evInd(aps_data_ind_t *ind, const u8 *asdu, u16 len);
+
 #endif /* APS_IF_H */

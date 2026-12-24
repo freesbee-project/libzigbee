@@ -24,6 +24,7 @@
 #include "nwk_nib.h"
 #include "zb_af.h"
 #include "aps_int.h"
+#include "aps_if.h"
 
 /* Payload position of an ASDU in a packet buffer; leaves room in front for the
  * headers and, behind it, for the APS and NWK MICs. */
@@ -1052,17 +1053,14 @@ static void selfDeliver(zb_buf_t *buf, const aps_data_req_t *req)
  * indication to the registered endpoint, no confirm. */
 static void deliverLocal(const aps_data_req_t *req, const u8 *asdu, u8 dstEp, u8 counter)
 {
-	u8 *d = ev_buf_allocate((u16)(sizeof(aps_data_ind_t) + req->asdu_length));
-	aps_data_ind_t *ind;
+	aps_data_ind_t ind;
+	u8 *d;
 
-	if (d == NULL) {
-		return;
+	aps_selfInd(&ind, req, dstEp, counter, req->asdu_length);
+	d = aps_evInd(&ind, asdu, req->asdu_length);
+	if (d != NULL) {
+		tl_zbTaskPost(af_aps_data_entry, d);
 	}
-	ind = (aps_data_ind_t *)d;
-	aps_selfInd(ind, req, dstEp, counter, req->asdu_length);
-	ind->asdu = d + sizeof(aps_data_ind_t);
-	memcpy(ind->asdu, asdu, req->asdu_length);
-	tl_zbTaskPost(af_aps_data_entry, d);
 }
 
 /* One destination of a binding job. Returns 0 when it is done, or

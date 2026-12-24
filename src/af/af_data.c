@@ -9,6 +9,7 @@
 #include "zbi.h"
 #include "zb_af.h"
 #include "aps_api.h"
+#include "aps_if.h"
 #include "zb_buffer.h"
 #include "ev_buffer.h"
 
@@ -56,27 +57,21 @@ static bool profileOk(u16 profile, const af_endpoint_descriptor_t *d)
 static bool deliverCopy(const af_endpoint_descriptor_t *d, const aps_data_ind_t *src,
 			const u8 *asdu, u16 len)
 {
-	u32 total = IND_ASDU_OFF + (u32)len;
+	aps_data_ind_t ind;
 	u8 *ev;
-	aps_data_ind_t *ind;
 
-	if (total > 0xFFFFu) {
+	if (IND_ASDU_OFF + (u32)len > 0xFFFFu) {
 		return FALSE;
 	}
-	ev = ev_buf_allocate((u16)total);
+	ind = *src;
+	ind.dst_ep = d->ep;
+	if (ind.profile_id == WILDCARD_PROFILE_ID) {
+		ind.profile_id = d->correspond_simple_desc->app_profile_id;
+	}
+	ev = aps_evInd(&ind, asdu, len);
 	if (ev == NULL) {
 		return FALSE;
 	}
-	ind = (aps_data_ind_t *)ev;
-	memcpy(ind, src, sizeof *ind);
-	ind->dst_ep = d->ep;
-	if (ind->profile_id == WILDCARD_PROFILE_ID) {
-		ind->profile_id = d->correspond_simple_desc->app_profile_id;
-	}
-	ind->asduLength = len;
-	zbi_put16(ev + IND_LEN_OFF, len);
-	ind->asdu = ev + IND_ASDU_OFF;
-	memcpy(ind->asdu, asdu, len);
 	d->cb_rx(ev);
 	return TRUE;
 }

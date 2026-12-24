@@ -290,19 +290,34 @@ bool aps_fragNwkConfirm(u8 handle, u8 status)
 	return FALSE;
 }
 
+u8 *aps_evInd(aps_data_ind_t *ind, const u8 *asdu, u16 len)
+{
+	u8 *d = ev_buf_allocate((u16)(sizeof *ind + 2u + len));
+
+	if (d == NULL) {
+		return NULL;
+	}
+	ind->asduLength = len;
+	ind->asdu = d + sizeof *ind + 2;
+	memcpy(d, ind, sizeof *ind);
+	zbi_put16(d + sizeof *ind, len);
+	if (asdu != NULL) {
+		memcpy(ind->asdu, asdu, len);
+	}
+	return d;
+}
+
 /* A request to the device itself: indicated whole, without blocks. */
 static u8 selfDeliver(const aps_data_req_t *req, const u8 *asdu, u16 length)
 {
-	u8 *d = ev_buf_allocate((u16)(FRAG_EV_HDR + length));
-	aps_data_ind_t *ind = (aps_data_ind_t *)d;
+	aps_data_ind_t ind;
+	u8 *d;
 
+	aps_selfInd(&ind, req, req->aps_addr.dst_endpoint, req->apsCnt, length);
+	d = aps_evInd(&ind, asdu, length);
 	if (d == NULL) {
 		return 10;
 	}
-	aps_selfInd(ind, req, req->aps_addr.dst_endpoint, req->apsCnt, length);
-	zbi_put16(d + sizeof(aps_data_ind_t), length);
-	ind->asdu = d + FRAG_EV_HDR;
-	memcpy(ind->asdu, asdu, length);
 	aps_reqConfirm(req, APS_STATUS_SUCCESS);
 	(void)tl_zbTaskPost(af_aps_data_fragment_entry, d); /* consumes d in any case */
 	return 0;
@@ -439,7 +454,6 @@ static void rxDeliver(void)
 
 	zbi_put16(d + sizeof(aps_data_ind_t), rx.totalLen);
 	hdr->asduLength = rx.totalLen;
-	hdr->asdu = d + FRAG_EV_HDR;
 	rx.ev = NULL;
 	rx.completed = TRUE;
 	tl_zbTaskPost(af_aps_data_fragment_entry, d);
@@ -460,16 +474,16 @@ static bool rxStart(const aps_data_ind_t *ind, const aps_hdr_t *h)
 {
 	u16 len = ind->asduLength;
 	u32 size = (u32)h->block * len;
+	aps_data_ind_t hdr;
 
 	if (h->extFc != 1 || h->block == 0 || size > FRAG_ASDU_MAX) {
 		return FALSE;
 	}
-	rx.ev = ev_buf_allocate((u16)(FRAG_EV_HDR + size));
+	hdr = *ind;
+	rx.ev = aps_evInd(&hdr, NULL, (u16)size);
 	if (rx.ev == NULL) {
 		return FALSE;
 	}
-	memset(rx.ev, 0, FRAG_EV_HDR);
-	memcpy(rx.ev, ind, sizeof(aps_data_ind_t));
 	rx.active = TRUE;
 	rx.completed = FALSE;
 	rx.src = ind->src_short_addr;
