@@ -110,6 +110,51 @@ static bool nwkSlotFor(u8 seq, u8 *slot)
 	return FALSE;
 }
 
+/* The frame counter expected from a neighbour under a network key that its
+ * neighbour entry no longer counts for: a key has its own counter per sender
+ * (R22 4.3.1.2), and frames under the previous key are still accepted. The key
+ * is told apart by its first octets, so nothing has to be cleared when the keys
+ * change. When the table is full the oldest place is taken again. */
+#if ZB_ED_ROLE
+#define PREV_CNT_NUM 2 /* the parent */
+#else
+#define PREV_CNT_NUM 32
+#endif
+#define PREV_KEY_TAG 4
+
+static struct {
+	u8 ext[EXT_ADDR_LEN];
+	u8 key[PREV_KEY_TAG];
+	u32 expected; /* 0: the place is free */
+} prevCnt[PREV_CNT_NUM];
+static u8 prevNext;
+
+static u8 prevFind(const u8 *ext, const u8 *key)
+{
+	u8 i;
+
+	for (i = 0; i < PREV_CNT_NUM; i++) {
+		if (prevCnt[i].expected != 0 && memcmp(prevCnt[i].ext, ext, EXT_ADDR_LEN) == 0 &&
+		    memcmp(prevCnt[i].key, key, PREV_KEY_TAG) == 0) {
+			break;
+		}
+	}
+	return i;
+}
+
+static void prevSet(const u8 *ext, const u8 *key, u32 expected)
+{
+	u8 i = prevFind(ext, key);
+
+	if (i == PREV_CNT_NUM) {
+		i = prevNext;
+		prevNext = (u8)((prevNext + 1) % PREV_CNT_NUM);
+		memcpy(prevCnt[i].ext, ext, EXT_ADDR_LEN);
+		memcpy(prevCnt[i].key, key, PREV_KEY_TAG);
+	}
+	prevCnt[i].expected = expected;
+}
+
 bool ss_nwkSecure(u8 *frame, u8 hdrLen, u8 payloadLen)
 {
 	u8 *aux = frame + hdrLen;
@@ -172,6 +217,8 @@ bool ss_nwkUnsecure(zb_buf_t *buf, u8 *frame, u8 hdrLen, u8 *len, u16 macSrc)
 	u8 nonce[SS_NONCE_LEN];
 	u8 *mic;
 	u16 payloadLen;
+	const u8 *key;
+	u32 expected = 0;
 	bool active;
 
 	if (total < (u8)(aadLen + SS_MIC_LEN)) {
@@ -212,12 +259,20 @@ bool ss_nwkUnsecure(zb_buf_t *buf, u8 *frame, u8 hdrLen, u8 *len, u16 macSrc)
 		return FALSE;
 	}
 
-	/* The expected counter belongs to the key it was set under: a neighbour
-	 * whose counter is tied to another sequence number starts at 0. The
-	 * previous key is not compared at all (ss.md 6.2). */
+	/* The expected counter belongs to the key it was set under: the entry
+	 * holds that of one key, the table that of the previous one. */
 	active = (slot == ss_ib.activeSecureMaterialIndex);
-	if (active && e != NULL && e->keySeqNum == ss_ib.activeKeySeqNum &&
-	    counter < e->incomingFrameCnt) {
+	key = ss_ib.nwkSecurMaterialSet[slot].key;
+	if (e != NULL) {
+		if (e->keySeqNum == seq) {
+			expected = e->incomingFrameCnt;
+		} else if (!active) {
+			u8 i = prevFind(aux + 5, key);
+
+			expected = i < PREV_CNT_NUM ? prevCnt[i].expected : 0;
+		}
+	}
+	if (counter < expected) {
 		g_sysDiags.nwkFCFailure++;
 		e->frameCounterFailCnt++;
 		nwkStatusInd(macSrc, NWK_COMMAND_STATUS_BAD_FRAME_COUNTER);
@@ -242,9 +297,14 @@ bool ss_nwkUnsecure(zb_buf_t *buf, u8 *frame, u8 hdrLen, u8 *len, u16 macSrc)
 	/* Verified. */
 	if (!active) {
 		if (!nwkKeyNewer(seq, ss_ib.activeKeySeqNum)) {
-			/* Previous key: accepted, no state changes but the age. */
+			/* Previous key: accepted, its own counter moves. */
 			if (e != NULL) {
 				e->age = 0;
+				if (e->keySeqNum == seq) {
+					e->incomingFrameCnt = counter + 1;
+				} else {
+					prevSet(aux + 5, key, counter + 1);
+				}
 			}
 			*len = (u8)(total - SS_MIC_LEN);
 			return TRUE;
@@ -252,6 +312,13 @@ bool ss_nwkUnsecure(zb_buf_t *buf, u8 *frame, u8 hdrLen, u8 *len, u16 macSrc)
 		ss_nwkKeySwitch();
 	}
 	if (e != NULL) {
+		u8 old;
+
+		/* The counter of the key the neighbour leaves is kept. */
+		if (e->keySeqNum != seq && e->incomingFrameCnt != 0 &&
+		    nwkSlotFor(e->keySeqNum, &old)) {
+			prevSet(aux + 5, ss_ib.nwkSecurMaterialSet[old].key, e->incomingFrameCnt);
+		}
 		e->incomingFrameCnt = counter + 1;
 		e->keySeqNum = seq;
 		e->age = 0;

@@ -1,0 +1,91 @@
+/* SOURCES: src/ss/ss_frame.c src/ss/ss_ccm.c tests/host/aes128.c
+ * ROLE: router */
+/* A frame under the previous network key is accepted once: that key keeps its
+ * own frame counter for every sender (R22 4.3.1.2). */
+#include "zbi.h"
+#include "ss_int.h"
+#include "test.h"
+
+#define HDR 8
+#define LEN (HDR + 14 + 4 + 4)
+
+ss_info_base_t ss_ib;
+aps_pib_attributes_t aps_ib;
+zb_info_t g_zbInfo;
+sys_diagnostics_t g_sysDiags;
+const u8 tcLinkKeyCentralDefault[16];
+const u8 linkKeyDistributedCertification[16];
+const u8 linkKeyDistributedMaster[16];
+
+static tl_zb_normal_neighbor_entry_t sender;
+static u32 counter = 100;
+
+bool ss_frameCounterTake(u32 *c)
+{
+	*c = counter++;
+	return TRUE;
+}
+
+tl_zb_normal_neighbor_entry_t *nwk_neTblGetByExtAddr(addrExt_t ext)
+{
+	(void)ext;
+	return &sender;
+}
+
+static void use(u8 slot)
+{
+	ss_ib.activeSecureMaterialIndex = slot;
+	ss_ib.activeKeySeqNum = ss_ib.nwkSecurMaterialSet[slot].keySeqNum;
+}
+
+/* A frame secured by the sender under the key of a slot. */
+static void make(u8 *frame, u8 slot)
+{
+	u8 active = ss_ib.activeSecureMaterialIndex;
+
+	memset(frame, 0, HDR + 64);
+	use(slot);
+	CHECK(ss_nwkSecure(frame, HDR, 4));
+	use(active);
+}
+
+static bool receive(const u8 *frame)
+{
+	static zb_buf_t buf;
+	u8 len = LEN;
+
+	memcpy(buf.buf, frame, LEN);
+	return ss_nwkUnsecure(&buf, buf.buf, HDR, &len, 0x1111);
+}
+
+int main(void)
+{
+	u8 first[HDR + 64], second[HDR + 64], newer[HDR + 64], late[HDR + 64];
+
+	memset(ss_ib.nwkSecurMaterialSet[0].key, 0x42, 16);
+	memset(ss_ib.nwkSecurMaterialSet[1].key, 0x43, 16);
+	ss_ib.nwkSecurMaterialSet[1].keySeqNum = 1;
+
+	make(first, 0);
+	CHECK(receive(first));
+	make(second, 0);
+	CHECK(receive(second));
+
+	/* This device switches; the sender has not yet. */
+	use(1);
+	CHECK(!receive(second));
+	make(late, 0);
+	CHECK(receive(late));
+	CHECK(!receive(late));
+
+	/* The sender switches: the old counter is not lost. */
+	make(newer, 1);
+	CHECK(receive(newer));
+	CHECK(!receive(first));
+	CHECK(!receive(late));
+	make(late, 0);
+	CHECK(receive(late));
+	CHECK(!receive(late));
+	CHECK(!receive(newer));
+	return t_failed != 0;
+}
