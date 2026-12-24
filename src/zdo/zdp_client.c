@@ -22,41 +22,36 @@
 
 typedef struct {
 	zdo_callback cb;
-	u32 stamp; /* order of registration; 0: free */
 	u8 tsn;
 } _attribute_aligned_(4) zdp_cbEntry_t;
 
+/* The first zdpCbNum entries are registered, the oldest first. */
 static zdp_cbEntry_t zdpCbTbl[ZDP_CB_NUM];
-static u32 zdpCbStamp;
+static u8 zdpCbNum;
 static u8 zdpSeq;
-
-/* Registration of cb under tsn. A registration with the same TSN is dropped
- * first; when the table is full the oldest one is replaced without a call. */
-static void zdpCbAdd(u8 tsn, zdo_callback cb)
-{
-	zdp_cbEntry_t *slot = &zdpCbTbl[0];
-	u8 i;
-
-	/* The first free slot, else the oldest. */
-	for (i = 1; i < ZDP_CB_NUM; i++) {
-		if (zdpCbTbl[i].stamp < slot->stamp) {
-			slot = &zdpCbTbl[i];
-		}
-	}
-	slot->tsn = tsn;
-	slot->cb = cb;
-	slot->stamp = ++zdpCbStamp;
-}
 
 static void zdpCbDrop(u8 tsn)
 {
-	u8 i;
+	u8 i, n = 0;
 
-	for (i = 0; i < ZDP_CB_NUM; i++) {
-		if (zdpCbTbl[i].tsn == tsn) {
-			zdpCbTbl[i].stamp = 0;
+	for (i = 0; i < zdpCbNum; i++) {
+		if (zdpCbTbl[i].tsn != tsn) {
+			zdpCbTbl[n++] = zdpCbTbl[i];
 		}
 	}
+	zdpCbNum = n;
+}
+
+/* Registration of cb under tsn, which is not registered: when the table is
+ * full the oldest one is replaced without a call. */
+static void zdpCbAdd(u8 tsn, zdo_callback cb)
+{
+	if (zdpCbNum == ZDP_CB_NUM) {
+		zdpCbDrop(zdpCbTbl[0].tsn); /* the TSNs are distinct */
+	}
+	zdpCbTbl[zdpCbNum].cb = cb;
+	zdpCbTbl[zdpCbNum].tsn = tsn;
+	zdpCbNum++;
 }
 
 /* ---- sequence numbers and sending ---------------------------------------- */
@@ -167,8 +162,8 @@ void zdp_cb_process(u16 tsn, void *buf)
 	/* The open dispatcher of an end device has no other call for these. */
 	addrRsp(ind->clusterId, ind->zpdu, ind->length);
 #endif
-	for (i = 0; i < ZDP_CB_NUM; i++) {
-		if (zdpCbTbl[i].stamp != 0 && zdpCbTbl[i].tsn == t) {
+	for (i = 0; i < zdpCbNum; i++) {
+		if (zdpCbTbl[i].tsn == t) {
 			cb = zdpCbTbl[i].cb;
 			break;
 		}
