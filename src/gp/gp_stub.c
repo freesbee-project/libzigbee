@@ -44,6 +44,10 @@ static u8 gpHandleNext = GP_HANDLE_MIN;
 
 /* A GPDF as far as its structure goes (gp.md 2). Pointers refer to the frame. */
 typedef struct {
+	u32 srcId;
+	u32 counter;
+	u32 mic;
+	const u8 *asdu;
 	u8 frameType;
 	bool autoComm;
 	bool ext;
@@ -53,10 +57,6 @@ typedef struct {
 	u8 level;
 	u8 keyBit;
 	u8 endpoint;
-	u32 srcId;
-	u32 counter;
-	u32 mic;
-	const u8 *asdu;
 	u8 asduLen;
 } _attribute_aligned_(4) gpStubFrame_t;
 

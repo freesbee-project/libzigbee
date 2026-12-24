@@ -16,11 +16,11 @@
 
 typedef struct {
 	nwk_frame_t f;
-	u32 seq; /* arrival order */
-	u8 age;  /* s waited */
+	u32 seq;    /* arrival order */
+	u16 macSrc; /* MAC sender of a relayed frame */
+	u8 age;     /* s waited */
 	bool used;
 	bool relayed; /* not an own frame */
-	u16 macSrc;   /* MAC sender of a relayed frame */
 } _attribute_aligned_(4) pend_t;
 
 static pend_t pend[PEND_NUM];

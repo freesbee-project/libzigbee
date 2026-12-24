@@ -7,9 +7,9 @@
 #include "ss_if.h"
 
 typedef struct {
+	const u8 *cmd;    /* command identifier first */
 	u16 dstAddr;      /* short, unicast or broadcast */
 	addrExt_t dstExt; /* needed when apsSecure; else ignored */
-	const u8 *cmd;    /* command identifier first */
 	u8 len;
 	u8 handle; /* aps_handle_e */
 	bool apsSecure;

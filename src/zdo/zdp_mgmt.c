@@ -48,10 +48,10 @@ typedef char
 
 /* Mgmt_NWK_Update state of the scan in progress (zdo.md 6.16). */
 typedef struct {
-	bool active;
-	u16 dst; /* requester, unicast */
-	u8 tsn;
 	u32 mask;
+	u16 dst; /* requester, unicast */
+	bool active;
+	u8 tsn;
 	u8 duration;
 	u8 runsLeft;
 } _attribute_aligned_(4) nwkUpdScan_t;

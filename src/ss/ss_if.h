@@ -54,10 +54,10 @@ bool ss_apsUnsecure(u8 *apdu, u8 hdrLen, u8 *len, u16 srcShort, u8 *auxLen, ss_a
 
 typedef struct {
 	u8 *cmd; /* command identifier first */
-	u8 len;  /* including the identifier */
 	u16 srcAddr;
 	u16 dstAddr; /* NWK destination, broadcast possible */
 	u16 srcMacAddr;
+	u8 len; /* including the identifier */
 	bool nwkSecured;
 	bool apsSecured;
 	ss_apsSecInfo_t sec; /* valid when apsSecured */

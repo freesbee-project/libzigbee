@@ -53,20 +53,20 @@ static bool tcRejoin;     /* a Trust Center rejoin runs */
 static ev_timer_event_t mgrTmr;
 
 static struct {
-	bool active;
 	u32 chans;
-	u8 dur;
-	u8 left;     /* scans not yet started */
-	u16 spacing; /* ms between scans */
 	nwkDiscoveryUserCb_t cb;
+	u16 spacing; /* ms between scans */
+	bool active;
+	u8 dur;
+	u8 left; /* scans not yet started */
 } _attribute_aligned_(4) disc;
 
 static struct {
 	u32 mask;
+	u32 n;      /* backoff multiplier */
+	u16 period; /* seconds between the attempts of a fast phase */
 	u8 dur;
-	u16 period;    /* seconds between the attempts of a fast phase */
 	u8 fastLeft;   /* attempts left in the fast phase */
-	u32 n;         /* backoff multiplier */
 	u8 k;          /* backoffs done in the current cycle */
 	u8 lastStatus; /* status of the last attempt */
 	bool endPending;

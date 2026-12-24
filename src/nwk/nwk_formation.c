@@ -32,11 +32,11 @@ typedef enum {
 /* Parameters of the running formation or router start. They must outlast
  * the scan requests, which reuse the buffer. */
 typedef struct {
-	formStage_t stage;
 	u32 channels;
-	u8 duration;
 	u16 addr;
 	u16 panId;
+	formStage_t stage;
+	u8 duration;
 	u8 channel;
 } _attribute_aligned_(4) nwkFormation_t;
 
