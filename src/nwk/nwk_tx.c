@@ -239,8 +239,10 @@ void nwk_frameTransmit(nwk_frame_t *f, u16 macDst)
 	}
 #if ZB_ED_ROLE
 	/* An end device sends its broadcasts to the parent unless told
-	 * otherwise (nwk.md 2, nwk-frames.md 5.2). */
-	if (macDst == MAC_SHORT_ADDR_BROADCAST && ZB_NWK_IS_ADDRESS_BROADCAST(f->hdr.dstAddr) &&
+	 * otherwise (nwk.md 2, nwk-frames.md 5.2), and its group frames too: a
+	 * router that hears one from a stranger tells it to rejoin. */
+	if (macDst == MAC_SHORT_ADDR_BROADCAST &&
+	    (ZB_NWK_IS_ADDRESS_BROADCAST(f->hdr.dstAddr) || f->hdr.frameControl.multicastFlg) &&
 	    !edBrcSkipParent && g_zbNwkCtx.joined) {
 		u16 parent = tl_zbNeighborParentShortAddrGet();
 
