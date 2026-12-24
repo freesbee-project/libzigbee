@@ -19,6 +19,10 @@ ifeq ($(and $(SDK),$(TC32),$(LIBS),$(OUT)),)
 $(error Set SDK, TC32, LIBS and OUT)
 endif
 
+# Where NV starts on a 512K flash (drv_nv.h): the first writes erase an image
+# that reaches it.
+FLASH_LIMIT ?= 212992
+
 CC := $(TC32)/bin/tc32-elf-gcc
 LD := $(TC32)/bin/tc32-elf-ld
 OBJCOPY := $(TC32)/bin/tc32-elf-objcopy
@@ -73,7 +77,10 @@ endef
 $(foreach a,$(APPS),$(eval $(call APP,$(a))))
 
 %.bin: %.elf
-	@$(OBJCOPY) -O binary $< $@
+	@$(OBJCOPY) -O binary $< $@.tmp
+	@test $$(wc -c < $@.tmp) -le $(FLASH_LIMIT) || \
+		{ echo "$@.tmp reaches the NV area: it does not fit" >&2; exit 1; }
+	@mv $@.tmp $@
 	@echo $@
 
 .SECONDARY:

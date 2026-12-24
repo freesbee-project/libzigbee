@@ -53,7 +53,10 @@ set(ABI_FLAGS -fms-extensions)
 if(ZB_ABI_FLAGS)
   list(APPEND ABI_FLAGS -fpack-struct -fshort-enums -fshort-wchar)
 endif()
-set(CODE_FLAGS -O2 -ffunction-sections -fdata-sections -fomit-frame-pointer
+# -Os: with -O2 the router samples grow into the NV area of a 512K flash.
+# -fno-jump-tables: this GCC with -Os emits a table of offsets for a switch and
+# reads it as a table of addresses.
+set(CODE_FLAGS -Os -fno-jump-tables -ffunction-sections -fdata-sections -fomit-frame-pointer
   -fno-inline-functions -finline-small-functions -nostdlib)
 set(WARN_FLAGS -Wall -Wextra -Wno-unused-parameter)
 
