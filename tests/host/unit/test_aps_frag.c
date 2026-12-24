@@ -35,8 +35,7 @@ u8 tl_zbTaskPost(tl_zb_callback_t func, void *arg)
 	return ZB_RET_OK;
 }
 
-void aps_confirm(u8 handle, u8 status, u8 dstMode, const tl_zb_addr_t *dst, u8 srcEp, u8 dstEp,
-		 u16 cluster, u8 apsCnt)
+void aps_confirm(const apsdeDataConf_t *cnf, u8 status)
 {
 	confirms++;
 	lastStatus = status;
@@ -59,6 +58,13 @@ static void block(u8 cnt, u8 extFc, u8 num)
 	h.extFc = extFc;
 	h.block = num;
 	aps_fragReceive(&buf, &ind, &h, FALSE, TRUE);
+}
+
+/* The acknowledgement wait runs out. */
+static void ackExpire(void)
+{
+	tx.waiting = TRUE;
+	(void)sendStep();
 }
 
 int main(void)
@@ -87,17 +93,17 @@ int main(void)
 	tx.winSize = 2;
 	tx.sendMask = 0;
 	tx.retries = 1;
-	armTimer(&txStepEvt, stepCb, 1);
+	armTimer(&txEvt, stepCb, 1);
 	tx.handles[0] = 0x50;
 
 	/* A block that NWK could not send is sent again after the wait. */
 	CHECK(aps_fragNwkConfirm(0x50, MAC_STA_NO_ACK));
 	CHECK(tx.used && confirms == 0);
-	ackTimeout();
+	ackExpire();
 	CHECK(tx.used && tx.sendMask == 3);
 	/* Without retries left the NWK status is confirmed. */
 	CHECK(aps_fragNwkConfirm(0x50, MAC_STA_NO_ACK));
-	ackTimeout();
+	ackExpire();
 	CHECK(!tx.used && confirms == 1 && lastStatus == MAC_STA_NO_ACK);
 	return t_failed != 0;
 }

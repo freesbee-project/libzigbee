@@ -59,13 +59,15 @@ typedef struct {
 bool aps_hdrParse(aps_hdr_t *h, const u8 *p, u8 len);
 u8 aps_hdrBuild(u8 *p, const aps_hdr_t *h);
 
-u8 aps_handleAlloc(void); /* 0x00..0x3f, not in use */
+aps_tx_cache_list_t *aps_txGet(u8 handle); /* active entry, or NULL */
+u8 aps_handleAlloc(void);                  /* 0x00..0x3f, not in use */
 /* Hand an APDU in buf to NWK. apdu lies in buf with headroom. Consumes buf;
  * aps_nwk_data_confirm_cb follows with handle. */
 void aps_nwkSend(zb_buf_t *buf, u8 *apdu, u8 len, u16 dst, u8 dstMode, u8 radius, bool nwkSecure,
 		 bool discoverRoute, bool skipRouting, u8 handle);
-void aps_confirm(u8 handle, u8 status, u8 dstMode, const tl_zb_addr_t *dst, u8 srcEp, u8 dstEp,
-		 u16 cluster, u8 apsCnt);
+void aps_reqConfirm(const aps_data_req_t *req, u8 status);
+void aps_confirm(const apsdeDataConf_t *cnf, u8 status);
+void aps_cnfFill(apsdeDataConf_t *cnf, const aps_data_req_t *req);
 
 /* Acknowledgement received (aps.md 6.5). */
 void aps_txAckReceived(u16 src, const aps_hdr_t *h);

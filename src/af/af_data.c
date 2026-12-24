@@ -90,27 +90,22 @@ static void deliverApp(const aps_data_ind_t *ind, const u8 *asdu, u16 len)
 	u8 n;
 	u8 i;
 
-	if (ind->dst_ep != AF_BROADCAST_EP) {
-		d = epFind(ind->dst_ep);
-		if (d != NULL && profileOk(ind->profile_id, d)) {
-			(void)deliverCopy(d, ind, asdu, len);
-		}
-		return;
-	}
 	tbl = af_epDescriptorGet();
 	n = af_availableEpNumGet();
 	if (tbl == NULL) {
 		return;
 	}
 	for (i = 0; i < n; i++) {
+		bool one = ind->dst_ep != AF_BROADCAST_EP;
+
 		d = &tbl[i];
-		if (d->ep == ZDO_EP || d->ep == AF_BROADCAST_EP) {
+		if (d->ep == ZDO_EP || (one ? d->ep != ind->dst_ep : d->ep == AF_BROADCAST_EP)) {
 			continue;
 		}
-		if (!profileOk(ind->profile_id, d)) {
-			continue;
+		if (profileOk(ind->profile_id, d) && !deliverCopy(d, ind, asdu, len)) {
+			break;
 		}
-		if (!deliverCopy(d, ind, asdu, len)) {
+		if (one) {
 			break;
 		}
 	}
@@ -161,20 +156,13 @@ u8 af_dataSend(u8 srcEp, epInfo_t *pDstEpInfo, u16 clusterId, u16 cmdPldLen, u8 
 	req.useAlias = pDstEpInfo->useAlias;
 	req.aliasSrcAddr = pDstEpInfo->aliasSrcAddr;
 	req.aliasSeqNum = pDstEpInfo->aliasSeqNum;
-	switch (mode) {
-	case APS_SHORT_GROUPADDR_NOEP:
-		req.aps_addr.dst_group_addr = pDstEpInfo->dstAddr.shortAddr;
-		break;
-	case APS_SHORT_DSTADDR_WITHEP:
-		req.aps_addr.dst_short_addr = pDstEpInfo->dstAddr.shortAddr;
-		req.aps_addr.dst_endpoint = pDstEpInfo->dstEp;
-		break;
-	case APS_LONG_DSTADDR_WITHEP:
-		memcpy(req.aps_addr.dst_ext_addr, pDstEpInfo->dstAddr.extAddr, sizeof(addrExt_t));
-		req.aps_addr.dst_endpoint = pDstEpInfo->dstEp;
-		break;
-	default:
-		break;
+	if (mode != APS_DSTADDR_EP_NOTPRESETNT) {
+		/* Both unions begin with the short address and the extended one. */
+		memcpy(&req.aps_addr, &pDstEpInfo->dstAddr,
+		       mode == APS_LONG_DSTADDR_WITHEP ? sizeof(addrExt_t) : sizeof(u16));
+		if (mode != APS_SHORT_GROUPADDR_NOEP) {
+			req.aps_addr.dst_endpoint = pDstEpInfo->dstEp;
+		}
 	}
 
 	frag = (pDstEpInfo->txOptions & APS_TX_OPT_FRAG_PERMITTED) != 0;

@@ -90,21 +90,13 @@ u8 aps_get_current_counter_value(void)
  * with them practically impossible. */
 u8 aps_handleAlloc(void)
 {
-	u8 i, n = APS_TX_CACHE_TABLE_SIZE;
 	u8 tries;
 
 	for (tries = 0; tries < APS_DATA_HANDLE_NUM; tries++) {
 		u8 cand = handleNext;
 
 		handleNext = (u8)((handleNext + 1) & (APS_DATA_HANDLE_NUM - 1));
-		for (i = 0; i < n; i++) {
-			const aps_tx_cache_list_t *e = &aps_txCache_tbl[i];
-
-			if (e->used && e->handler == cand) {
-				break;
-			}
-		}
-		if (i == n) {
+		if (aps_txGet(cand) == NULL) {
 			return cand;
 		}
 	}

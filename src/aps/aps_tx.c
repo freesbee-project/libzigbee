@@ -77,8 +77,6 @@ static void txFinish(aps_tx_cache_list_t *e, u8 status);
 static void txStart(aps_tx_cache_list_t *e);
 static void txRetry(aps_tx_cache_list_t *e, u8 status);
 static u8 bindDest(bindJob_t *job, const bind_dst_list *d, bool final);
-static void bindRun(bindJob_t *job);
-static int bindCb(void *arg);
 
 #if ZB_ED_ROLE
 static ev_timer_event_t edTimeoutEvt;
@@ -95,7 +93,7 @@ static zb_buf_t *bufOf(const u8 *p)
 }
 
 /* An active entry with this handle, or NULL. */
-static aps_tx_cache_list_t *cacheGet(u8 handle)
+aps_tx_cache_list_t *aps_txGet(u8 handle)
 {
 	u8 i;
 
@@ -148,40 +146,28 @@ static bool destShort(const aps_tx_cache_list_t *e, u16 *nwk)
 	return FALSE;
 }
 
-/* The NLDE-DATA.request of an APDU already in buf. A request the NWK queue
- * refuses is answered here with a failed confirm, so every request gets one. */
-static void nwkRequest(zb_buf_t *buf, u8 *apdu, u8 len, u16 dst, u8 mode, u8 radius, bool nwkSecure,
-		       bool discoverRoute, bool skipRouting, u8 handle, bool interPan,
-		       const u8 *ieee, const u8 *alias)
+/* The fields every request has. */
+static void nwkReqInit(nlde_data_req_t *req, u8 *apdu, u8 len, u16 dst, u8 mode, u8 radius,
+		       u8 handle)
 {
-	nlde_data_req_t req;
+	memset(req, 0, sizeof *req);
+	req->dstAddr = dst;
+	req->addrMode = mode;
+	req->radius = radius;
+	req->nonmemberRadius = aps_ib.aps_nonmember_radius;
+	req->ndsuHandle = handle;
+	req->nsdu = apdu;
+	req->nsduLen = len;
+}
+
+/* Hands req to NWK in buf. A request the NWK queue refuses is answered here with
+ * a failed confirm, so every request gets one. */
+static void nwkPost(zb_buf_t *buf, const nlde_data_req_t *req)
+{
 	nlde_data_cnf_t cnf;
+	u8 handle = req->ndsuHandle;
 
-	memset(&req, 0, sizeof req);
-	req.dstAddr = dst;
-	req.addrMode = mode;
-	req.radius = radius;
-	req.discoverRoute = discoverRoute ? 1 : 0;
-	req.nonmemberRadius = aps_ib.aps_nonmember_radius;
-	req.securityEnable = nwkSecure;
-	req.ndsuHandle = handle;
-	req.nsdu = apdu;
-	req.nsduLen = len;
-	req.unicastSkipRouting = skipRouting;
-	if (alias != NULL) {
-		req.useAlias = TRUE;
-		req.aliasSrcAddr = zbi_get16(alias);
-		req.aliasSeqNum = alias[2];
-	}
-	if (ieee != NULL) {
-		memcpy(req.ieeAddr, ieee, sizeof(addrExt_t));
-	}
-	memcpy(buf->buf, &req, sizeof req);
-
-	if (interPan) {
-		nwk_interPanDataReq(buf, 0xffff);
-		return;
-	}
+	memcpy(buf->buf, req, sizeof *req);
 	if (tl_zbNwkNldeDataRequest(buf) != ZB_RET_OK) {
 		memset(&cnf, 0, sizeof cnf);
 		cnf.status = NWK_STATUS_INVALID_REQUEST;
@@ -194,8 +180,13 @@ static void nwkRequest(zb_buf_t *buf, u8 *apdu, u8 len, u16 dst, u8 mode, u8 rad
 void aps_nwkSend(zb_buf_t *buf, u8 *apdu, u8 len, u16 dst, u8 dstMode, u8 radius, bool nwkSecure,
 		 bool discoverRoute, bool skipRouting, u8 handle)
 {
-	nwkRequest(buf, apdu, len, dst, dstMode, radius, nwkSecure, discoverRoute, skipRouting,
-		   handle, FALSE, NULL, NULL);
+	nlde_data_req_t req;
+
+	nwkReqInit(&req, apdu, len, dst, dstMode, radius, handle);
+	req.securityEnable = nwkSecure;
+	req.discoverRoute = discoverRoute ? 1 : 0;
+	req.unicastSkipRouting = skipRouting;
+	nwkPost(buf, &req);
 }
 
 /* ---- confirms ------------------------------------------------------------ */
@@ -235,24 +226,18 @@ static void devAnnounceConfirmed(u8 status)
 #endif
 }
 
-void aps_confirm(u8 handle, u8 status, u8 dstMode, const tl_zb_addr_t *dst, u8 srcEp, u8 dstEp,
-		 u16 cluster, u8 apsCnt)
+void aps_confirm(const apsdeDataConf_t *cnf, u8 status)
 {
+	u8 handle = cnf->handle;
+
 	if (handle < APS_CMD_HANDLE_TRANSPORT_KEY) {
 		apsdeDataConf_t *c = (apsdeDataConf_t *)ev_buf_allocate(sizeof(apsdeDataConf_t));
 
 		if (c == NULL) {
 			return; /* lost silently, aps.md 5 */
 		}
-		memset(c, 0, sizeof *c);
-		memcpy(&c->dstAddr, dst, sizeof(c->dstAddr));
-		c->dstAddrMode = dstMode;
-		c->dstEndpoint = dstEp;
-		c->srcEndpoint = srcEp;
+		*c = *cnf;
 		c->status = status;
-		c->handle = handle;
-		c->apsCnt = apsCnt;
-		c->clusterId = cluster;
 		tl_zbTaskPost(af_dataCnfHandler, c);
 		return;
 	}
@@ -264,8 +249,9 @@ void aps_confirm(u8 handle, u8 status, u8 dstMode, const tl_zb_addr_t *dst, u8 s
 	case APS_CMD_HANDLE_NWK_KEY:
 	case APS_CMD_HANDLE_TXKEYCMD_RELAY:
 		ss_apsCmdConfirm(handle, status,
-				 (dstMode == APS_LONG_DSTADDR_WITHEP) ? ZBI_ADDR_NONE
-								      : dst->shortAddr);
+				 (cnf->dstAddrMode == APS_LONG_DSTADDR_WITHEP)
+					 ? ZBI_ADDR_NONE
+					 : cnf->dstAddr.addr_short);
 		break;
 	default:
 		break;
@@ -277,19 +263,20 @@ void aps_confirm(u8 handle, u8 status, u8 dstMode, const tl_zb_addr_t *dst, u8 s
 /* Releases the entry and its buffer, then confirms. */
 static void txFinish(aps_tx_cache_list_t *e, u8 status)
 {
-	tl_zb_addr_t dst;
-	u8 mode = e->dstAddrMode;
-	u8 srcEp = e->ep;
-	u8 dstEp = e->dstEndpoint;
-	u16 cluster = e->clusterId;
-	u8 handle = e->handler;
-	u8 cnt = e->apsCount;
+	apsdeDataConf_t cnf;
 
-	memcpy(&dst, &e->dstAddr, sizeof dst);
+	memset(&cnf, 0, sizeof cnf);
+	memcpy(&cnf.dstAddr, &e->dstAddr, sizeof cnf.dstAddr);
+	cnf.dstAddrMode = e->dstAddrMode;
+	cnf.srcEndpoint = e->ep;
+	cnf.dstEndpoint = e->dstEndpoint;
+	cnf.clusterId = e->clusterId;
+	cnf.handle = e->handler;
+	cnf.apsCnt = e->apsCount;
 	zb_buf_free(bufOf(e->payload));
 	e->used = 0;
 	e->state = APX_TX_CACHE_STA_DONE;
-	aps_confirm(handle, status, mode, &dst, srcEp, dstEp, cluster, cnt);
+	aps_confirm(&cnf, status);
 }
 
 /* Copies the APDU into a new buffer, secures the copy if asked, and hands it
@@ -373,18 +360,35 @@ static u8 txSend(aps_tx_cache_list_t *e)
 		total = (u16)(hdrLen + aux + body + SS_MIC_LEN);
 	}
 
-	if (interPan) {
-		bool byExt = e->dstAddrMode == APS_LONG_DSTADDR_WITHEP;
+	{
+		nlde_data_req_t req;
 
-		nwkRequest(nb, apdu, (u8)total, 0,
-			   byExt ? ZB_ADDR_64BIT_DEV : ZB_ADDR_16BIT_DEV_OR_BROADCAST, e->blockNum,
-			   FALSE, FALSE, FALSE, e->handler, TRUE, byExt ? ext : NULL, NULL);
-		return APS_STATUS_SUCCESS;
+		if (interPan) {
+			bool byExt = e->dstAddrMode == APS_LONG_DSTADDR_WITHEP;
+
+			nwkReqInit(&req, apdu, (u8)total, 0,
+				   byExt ? ZB_ADDR_64BIT_DEV : ZB_ADDR_16BIT_DEV_OR_BROADCAST,
+				   e->blockNum, e->handler);
+			if (byExt) {
+				memcpy(req.ieeAddr, ext, sizeof(addrExt_t));
+			}
+			memcpy(nb->buf, &req, sizeof req);
+			nwk_interPanDataReq(nb, 0xffff);
+			return APS_STATUS_SUCCESS;
+		}
+		nwkReqInit(&req, apdu, (u8)total, dst, mode, e->blockNum, e->handler);
+		req.securityEnable = (flags & TXF_NWK_SECURE) != 0;
+		req.discoverRoute = (g_zbNwkCtx.discoverRoute != 0) && !(flags & TXF_NO_DISC_ROUTE);
+		req.unicastSkipRouting = (flags & TXF_SKIP_ROUTING) != 0;
+		if (e->resv[0]) {
+			const u8 *alias = bufOf(e->payload)->buf;
+
+			req.useAlias = TRUE;
+			req.aliasSrcAddr = zbi_get16(alias);
+			req.aliasSeqNum = alias[2];
+		}
+		nwkPost(nb, &req);
 	}
-	nwkRequest(nb, apdu, (u8)total, dst, mode, e->blockNum, (flags & TXF_NWK_SECURE) != 0,
-		   (g_zbNwkCtx.discoverRoute != 0) && !(flags & TXF_NO_DISC_ROUTE),
-		   (flags & TXF_SKIP_ROUTING) != 0, e->handler, FALSE, NULL,
-		   e->resv[0] ? bufOf(e->payload)->buf : NULL);
 	return APS_STATUS_SUCCESS;
 }
 
@@ -506,7 +510,7 @@ aps_tx_cache_list_t *apsTxDataPost(bool ackNeed, bool addrReqNeed, bool interPAN
 	u8 i;
 	aps_tx_cache_list_t *slot = NULL;
 
-	if (cacheGet(pCnf->handle) != NULL) {
+	if (aps_txGet(pCnf->handle) != NULL) {
 		pCnf->status = APS_STATUS_HANDLE_BACKING;
 		return NULL;
 	}
@@ -560,7 +564,6 @@ void aps_txAckReceived(u16 src, const aps_hdr_t *h)
 		aps_tx_cache_list_t *e = &aps_txCache_tbl[i];
 		aps_hdr_t eh;
 		u16 nwk = 0;
-		bool match = FALSE;
 
 		if (!e->used || e->state == APX_TX_CACHE_STA_DONE ||
 		    e->state == APX_TX_CACHE_STA_TODO || e->state == APX_TX_CACHE_STA_ADDR_REQ) {
@@ -572,19 +575,20 @@ void aps_txAckReceived(u16 src, const aps_hdr_t *h)
 		if (destShort(e, &nwk) && nwk != src) {
 			continue;
 		}
+		if (h->counter != eh.counter) {
+			continue;
+		}
 		if (APS_FC_TYPE(eh.fc) == APS_FC_CMD) {
-			match = APS_FC_TYPE(h->fc) == APS_FC_ACK && (h->fc & APS_FC_ACKFMT) &&
-				h->counter == eh.counter;
-		} else if (APS_FC_TYPE(eh.fc) == APS_FC_DATA) {
-			match = APS_FC_TYPE(h->fc) == APS_FC_ACK && !(h->fc & APS_FC_ACKFMT) &&
-				h->counter == eh.counter && h->cluster == eh.cluster &&
-				h->profile == eh.profile && h->dstEp == eh.srcEp &&
-				h->srcEp == eh.dstEp;
+			if (!(h->fc & APS_FC_ACKFMT)) {
+				continue;
+			}
+		} else if (APS_FC_TYPE(eh.fc) != APS_FC_DATA || (h->fc & APS_FC_ACKFMT) ||
+			   h->cluster != eh.cluster || h->profile != eh.profile ||
+			   h->dstEp != eh.srcEp || h->srcEp != eh.dstEp) {
+			continue;
 		}
-		if (match) {
-			apsTxEventPost(e, APS_TX_EVENT_DONE, APS_STATUS_SUCCESS);
-			return;
-		}
+		apsTxEventPost(e, APS_TX_EVENT_DONE, APS_STATUS_SUCCESS);
+		return;
 	}
 }
 
@@ -602,7 +606,7 @@ void aps_nwk_data_confirm_cb(void *p)
 	memcpy(&c, buf->buf, sizeof c);
 	zb_buf_free(buf);
 
-	e = cacheGet(c.nsduHandle);
+	e = aps_txGet(c.nsduHandle);
 	if (e == NULL ||
 	    (e->state != APX_TX_CACHE_STA_TXING && e->state != APX_TX_CACHE_STA_RETRY)) {
 		if (!aps_fragNwkConfirm(c.nsduHandle, c.status)) {
@@ -674,7 +678,7 @@ void aps_txInit(void)
 		if (e->used) {
 			zb_buf_free(bufOf(e->payload));
 		}
-		memset(e, 0, sizeof *e);
+		memset(&aps_txCache_tbl[i], 0, sizeof(aps_tx_cache_list_t));
 	}
 }
 
@@ -767,6 +771,14 @@ u8 aps_cmdFrameBuild(u8 *out, const aps_cmdReq_t *req)
 	return (u8)(2 + aux + req->len + SS_MIC_LEN);
 }
 
+/* Sets what apsTxDataPost does not take and sends the new entry. */
+static void txLaunch(aps_tx_cache_list_t *e, u8 flags, u8 radius)
+{
+	e->resv[1] = flags;
+	e->blockNum = radius;
+	txStart(e);
+}
+
 bool aps_cmdSend(const aps_cmdReq_t *req)
 {
 	zb_buf_t *nb;
@@ -807,9 +819,7 @@ bool aps_cmdSend(const aps_cmdReq_t *req)
 	if (req->noRouteDiscovery) {
 		flags |= TXF_NO_DISC_ROUTE;
 	}
-	e->resv[1] = flags;
-	e->blockNum = req->radius;
-	apsTxEventPost(e, APS_TX_EVENT_TX_TODO, 0);
+	txLaunch(e, flags, req->radius);
 	return TRUE;
 }
 
@@ -847,23 +857,32 @@ bool aps_relaySend(u16 dstAddr, const u8 *apdu, u8 len, u8 handle)
 		zb_buf_free(nb);
 		return FALSE;
 	}
-	e->resv[1] = 0;
-	e->blockNum = 1;
-	apsTxEventPost(e, APS_TX_EVENT_TX_TODO, 0);
+	txLaunch(e, 0, 1);
 	return TRUE;
 }
 
 /* ---- data requests ----------------------------------------------------------- */
 
 /* A confirm for a request that did not enter the cache. */
-static void reqConfirm(const aps_data_req_t *req, u8 status)
+void aps_cnfFill(apsdeDataConf_t *cnf, const aps_data_req_t *req)
 {
-	tl_zb_addr_t dst;
-	u8 ep = (req->dst_addr_mode == APS_SHORT_GROUPADDR_NOEP) ? 0 : req->aps_addr.dst_endpoint;
+	memset(cnf, 0, sizeof *cnf);
+	memcpy(&cnf->dstAddr, &req->aps_addr, sizeof cnf->dstAddr);
+	cnf->dstAddrMode = req->dst_addr_mode;
+	cnf->dstEndpoint =
+		(req->dst_addr_mode == APS_SHORT_GROUPADDR_NOEP) ? 0 : req->aps_addr.dst_endpoint;
+	cnf->srcEndpoint = req->src_endpoint;
+	cnf->handle = req->handle;
+	cnf->apsCnt = req->apsCnt;
+	cnf->clusterId = req->cluster_id;
+}
 
-	memcpy(&dst, &req->aps_addr, sizeof dst);
-	aps_confirm(req->handle, status, req->dst_addr_mode, &dst, req->src_endpoint, ep,
-		    req->cluster_id, req->apsCnt);
+void aps_reqConfirm(const aps_data_req_t *req, u8 status)
+{
+	apsdeDataConf_t cnf;
+
+	aps_cnfFill(&cnf, req);
+	aps_confirm(&cnf, status);
 }
 
 /* One frame of a request, with the given destination, handle and counter. The
@@ -963,14 +982,12 @@ static u8 txQueue(const aps_data_req_t *req, u8 mode, const aps_address_t *addr,
 		zb_buf_free(nb);
 		return cnf.status;
 	}
-	e->resv[1] = flags;
 	if (req->useAlias) {
 		zbi_put16(nb->buf, req->aliasSrcAddr);
 		nb->buf[TX_ALIAS_LEN - 1] = req->aliasSeqNum;
 		e->resv[0] = 1;
 	}
-	e->blockNum = req->radius;
-	apsTxEventPost(e, APS_TX_EVENT_TX_TODO, 0);
+	txLaunch(e, flags, req->radius);
 	return APS_STATUS_SUCCESS;
 }
 
@@ -988,14 +1005,16 @@ bool aps_dstIsSelf(u8 dstMode, const aps_address_t *addr)
 
 void aps_selfInd(aps_data_ind_t *ind, const aps_data_req_t *req, u8 dstEp, u8 counter, u16 len)
 {
+	u16 own = NIB_NETWORK_ADDRESS();
+
 	memset(ind, 0, sizeof *ind);
 	ind->dst_addr_mode = APS_SHORT_DSTADDR_WITHEP;
 	ind->dst_ep = dstEp;
-	ind->dst_addr = NIB_NETWORK_ADDRESS();
+	ind->dst_addr = own;
 	ind->src_addr_mode = APS_SHORT_SRCADDR_WITHEP;
 	ind->src_ep = req->src_endpoint;
-	ind->src_short_addr = NIB_NETWORK_ADDRESS();
-	ind->srcMacAddr = NIB_NETWORK_ADDRESS();
+	ind->src_short_addr = own;
+	ind->srcMacAddr = own;
 	ind->profile_id = req->profile_id;
 	ind->cluster_id = req->cluster_id;
 	ind->asduLength = len;
@@ -1017,7 +1036,7 @@ static void selfDeliver(zb_buf_t *buf, const aps_data_req_t *req)
 	u8 *asdu = buf->buf + TX_ASDU_OFS;
 
 	if (TX_ASDU_OFS + (u16)req->asdu_length > ZB_BUF_SIZE) {
-		reqConfirm(req, APS_STATUS_INVALID_PARAMETER);
+		aps_reqConfirm(req, APS_STATUS_INVALID_PARAMETER);
 		zb_buf_free(buf);
 		return;
 	}
@@ -1025,7 +1044,7 @@ static void selfDeliver(zb_buf_t *buf, const aps_data_req_t *req)
 	aps_selfInd(&ind, req, req->aps_addr.dst_endpoint, req->apsCnt, req->asdu_length);
 	ind.asdu = asdu;
 	memcpy(buf->buf, &ind, sizeof ind);
-	reqConfirm(req, APS_STATUS_SUCCESS);
+	aps_reqConfirm(req, APS_STATUS_SUCCESS);
 	(void)tl_zbTaskPost(af_aps_data_entry, buf); /* consumes buf in any case */
 }
 
@@ -1054,6 +1073,7 @@ static u8 bindDest(bindJob_t *job, const bind_dst_list *d, bool final)
 	u8 mode = (d->dst_addr_mode == APS_BIND_DST_ADDR_GROUP) ? APS_SHORT_GROUPADDR_NOEP
 								: APS_LONG_DSTADDR_WITHEP;
 	u8 handle, counter, st;
+	bool noHandle;
 	const aps_address_t *addr = &d->aps_addr;
 
 	if (mode == APS_LONG_DSTADDR_WITHEP &&
@@ -1063,27 +1083,39 @@ static u8 bindDest(bindJob_t *job, const bind_dst_list *d, bool final)
 		return 0;
 	}
 	handle = first ? job->req.handle : aps_handleAlloc();
-	if (handle == 0xff) {
+	counter = job->req.apsCnt;
+	noHandle = handle == 0xff;
+	if (noHandle) {
 		if (!final) {
 			return TXQ_NOBUF;
 		}
-		aps_confirm(0, APS_STATUS_INTERNAL_BUF_FULL, mode, (const tl_zb_addr_t *)addr,
-			    job->req.src_endpoint, addr->dst_endpoint, job->req.cluster_id,
-			    job->req.apsCnt);
-		return 0;
-	}
-	counter = first ? job->req.apsCnt : aps_get_counter_value();
-	st = txQueue(&job->req, mode, addr, handle, counter, job->asdu, job->req.asdu_length);
-	if (st == TXQ_NOBUF) {
-		if (!final) {
-			return TXQ_NOBUF;
-		}
+		handle = 0;
 		st = APS_STATUS_INTERNAL_BUF_FULL;
+	} else {
+		if (!first) {
+			counter = aps_get_counter_value();
+		}
+		st = txQueue(&job->req, mode, addr, handle, counter, job->asdu,
+			     job->req.asdu_length);
+		if (st == TXQ_NOBUF) {
+			if (!final) {
+				return TXQ_NOBUF;
+			}
+			st = APS_STATUS_INTERNAL_BUF_FULL;
+		}
 	}
 	if (st != APS_STATUS_SUCCESS) {
-		aps_confirm(handle, st, mode, (const tl_zb_addr_t *)addr, job->req.src_endpoint,
-			    (mode == APS_SHORT_GROUPADDR_NOEP) ? 0 : addr->dst_endpoint,
-			    job->req.cluster_id, counter);
+		apsdeDataConf_t cnf;
+
+		aps_cnfFill(&cnf, &job->req);
+		memcpy(&cnf.dstAddr, addr, sizeof cnf.dstAddr);
+		cnf.dstAddrMode = mode;
+		/* Without a handle the binding is reported as it is stored. */
+		cnf.dstEndpoint =
+			(mode == APS_SHORT_GROUPADDR_NOEP && !noHandle) ? 0 : addr->dst_endpoint;
+		cnf.handle = handle;
+		cnf.apsCnt = counter;
+		aps_confirm(&cnf, st);
 	}
 	return 0;
 }
@@ -1097,30 +1129,26 @@ static bind_dst_list *bindItems(bindJob_t *job)
 
 /* Sends the destinations one by one, BIND_STEP_MS apart (aps.md 4.3). A
  * destination that finds no buffer waits and is not skipped. */
-static void bindRun(bindJob_t *job)
+static int bindRun(void *arg)
 {
+	bindJob_t *job = (bindJob_t *)arg;
 	bind_dst_list *items = bindItems(job);
 
 	while (job->next < job->n) {
 		u8 st = bindDest(job, &items[job->next], FALSE);
 
 		if (st == TXQ_NOBUF) {
-			if (ev_timer_taskPost(bindCb, job, BIND_STEP_MS) != NULL) {
-				return;
+			if (ev_timer_taskPost(bindRun, job, BIND_STEP_MS) != NULL) {
+				return -1;
 			}
 			(void)bindDest(job, &items[job->next], TRUE);
 		}
 		job->next++;
-		if (job->next < job->n && ev_timer_taskPost(bindCb, job, BIND_STEP_MS) != NULL) {
-			return;
+		if (job->next < job->n && ev_timer_taskPost(bindRun, job, BIND_STEP_MS) != NULL) {
+			return -1;
 		}
 	}
 	ev_buf_free((u8 *)job);
-}
-
-static int bindCb(void *arg)
-{
-	bindRun((bindJob_t *)arg);
 	return -1;
 }
 
@@ -1133,7 +1161,7 @@ static void bindingStart(const aps_data_req_t *req)
 	u8 st;
 
 	if (job == NULL) {
-		reqConfirm(req, APS_STATUS_INTERNAL_BUF_FULL);
+		aps_reqConfirm(req, APS_STATUS_INTERNAL_BUF_FULL);
 		return;
 	}
 	memset(job, 0, size);
@@ -1144,19 +1172,19 @@ static void bindingStart(const aps_data_req_t *req)
 
 	st = aps_search_dst_from_bind_tbl(&job->req, tbl);
 	if (st != APS_STATUS_SUCCESS || tbl->totalCnt == 0) {
-		reqConfirm(req, st != APS_STATUS_SUCCESS ? st : APS_STATUS_NO_BOUND_DEVICE);
+		aps_reqConfirm(req, st != APS_STATUS_SUCCESS ? st : APS_STATUS_NO_BOUND_DEVICE);
 		ev_buf_free((u8 *)job);
 		return;
 	}
 	job->n = tbl->totalCnt > APS_BINDING_TABLE_SIZE ? APS_BINDING_TABLE_SIZE : tbl->totalCnt;
 	job->next = 0;
-	bindRun(job);
+	(void)bindRun(job);
 }
 
 u8 apsDataRequest(aps_data_req_t *dataReq, u8 *asdu, u8 length)
 {
 	zb_buf_t *buf;
-	aps_data_req_t req;
+	u8 *copy;
 	u8 h;
 
 	if (length > TX_ASDU_MAX) {
@@ -1168,7 +1196,7 @@ u8 apsDataRequest(aps_data_req_t *dataReq, u8 *asdu, u8 length)
 	}
 	/* The confirm of a Device_annce is acted on here (aps.md 3.4). */
 	if (dataReq->profile_id == 0 && dataReq->cluster_id == DEVICE_ANNCE_CLID &&
-	    cacheGet(APS_CMD_HANDLE_DEVICE_ANNOUNCE) == NULL) {
+	    aps_txGet(APS_CMD_HANDLE_DEVICE_ANNOUNCE) == NULL) {
 		h = APS_CMD_HANDLE_DEVICE_ANNOUNCE;
 	} else {
 		h = aps_handleAlloc();
@@ -1178,14 +1206,13 @@ u8 apsDataRequest(aps_data_req_t *dataReq, u8 *asdu, u8 length)
 		return 0x39;
 	}
 	dataReq->handle = h;
-	req = *dataReq;
-	req.handle = h;
-	req.asdu = buf->buf + TX_ASDU_OFS;
-	req.asdu_length = length;
+	copy = buf->buf + TX_ASDU_OFS;
 	if (length != 0 && asdu != NULL) {
-		memcpy(req.asdu, asdu, length);
+		memcpy(copy, asdu, length);
 	}
-	memcpy(buf->buf, &req, sizeof req);
+	memcpy(buf->buf, dataReq, sizeof *dataReq);
+	memcpy(buf->buf + __builtin_offsetof(aps_data_req_t, asdu), &copy, sizeof copy);
+	buf->buf[__builtin_offsetof(aps_data_req_t, asdu_length)] = length;
 	if (tl_zbTaskPost(aps_data_request, buf) != ZB_RET_OK) {
 		return 0x39;
 	}
@@ -1208,7 +1235,7 @@ void aps_data_request(void *p)
 	}
 	if (req.asdu < buf->buf || req.asdu + req.asdu_length > buf->buf + ZB_BUF_SIZE ||
 	    req.asdu_length > TX_ASDU_MAX) {
-		reqConfirm(&req, APS_STATUS_INVALID_PARAMETER);
+		aps_reqConfirm(&req, APS_STATUS_INVALID_PARAMETER);
 		zb_buf_free(buf);
 		return;
 	}
@@ -1231,13 +1258,13 @@ void aps_data_request(void *p)
 			st = APS_STATUS_INTERNAL_BUF_FULL;
 		}
 		if (st != APS_STATUS_SUCCESS) {
-			reqConfirm(&req, st);
+			aps_reqConfirm(&req, st);
 		}
 		break;
 	default:
 		if (req.extFrameCtrl != 0) {
 			ZB_EXCEPTION_POST(SYS_EXCEPTTION_ZB_APS_PARAM);
-			reqConfirm(&req, APS_STATUS_INVALID_PARAMETER);
+			aps_reqConfirm(&req, APS_STATUS_INVALID_PARAMETER);
 		} else {
 			bindingStart(&req);
 		}

@@ -72,26 +72,22 @@ bool aps_hdrParse(aps_hdr_t *h, const u8 *p, u8 len)
 		grouped = APS_FC_DELIVERY(h->fc) == APS_DELIVERY_GROUP;
 	}
 
+	base = grouped ? 9 : 8;
+	if (len < base) {
+		return FALSE;
+	}
 	if (grouped) {
-		if (len < 9) {
-			return FALSE;
-		}
 		h->group = zbi_get16(p + 1);
-		h->cluster = zbi_get16(p + 3);
-		h->profile = zbi_get16(p + 5);
-		h->srcEp = p[7];
-		h->counter = p[8];
-		base = 9;
 	} else {
-		if (len < 8) {
-			return FALSE;
-		}
 		h->dstEp = p[1];
-		h->cluster = zbi_get16(p + 2);
-		h->profile = zbi_get16(p + 4);
-		h->srcEp = p[6];
-		h->counter = p[7];
-		base = 8;
+	}
+	{
+		const u8 *q = p + base - 6;
+
+		h->cluster = zbi_get16(q);
+		h->profile = zbi_get16(q + 2);
+		h->srcEp = q[4];
+		h->counter = q[5];
 	}
 	h->hdrLen = base;
 
@@ -253,30 +249,31 @@ bool aps_ackSend(const aps_data_ind_t *ind, const aps_hdr_t *h, bool secured, bo
 	}
 	apdu = buf->buf + ACK_APDU_OFF;
 
-	if (APS_FC_TYPE(h->fc) == APS_FC_CMD) {
-		/* Command acknowledgements are never APS-secured. */
-		apdu[0] = APS_FC_ACK | APS_FC_ACKFMT;
-		apdu[1] = h->counter;
-		n = 2;
-		secured = FALSE;
-	} else {
-		bool blockAck = (h->extFc & 3) != 0;
+	{
+		aps_hdr_t a;
+		bool cmd = APS_FC_TYPE(h->fc) == APS_FC_CMD;
 
-		/* Endpoints are swapped with respect to the data. */
-		apdu[0] = APS_FC_ACK;
-		apdu[1] = ind->src_ep;
-		zbi_put16(apdu + 2, ind->cluster_id);
-		zbi_put16(apdu + 4, ind->profile_id);
-		apdu[6] = ind->dst_ep;
-		apdu[7] = h->counter;
-		n = 8;
-		if (blockAck) {
-			apdu[0] |= APS_FC_EXT;
-			apdu[8] = 2; /* extended frame control; 2 is what 2.2.5.2.3 asks */
-			apdu[9] = block;
-			apdu[10] = ackBits;
-			n = 11;
+		memset(&a, 0, sizeof a);
+		a.fc = APS_FC_ACK;
+		a.counter = h->counter;
+		if (cmd) {
+			/* Command acknowledgements are never APS-secured. */
+			a.fc |= APS_FC_ACKFMT;
+			secured = FALSE;
+		} else {
+			/* Endpoints are swapped with respect to the data. */
+			a.dstEp = ind->src_ep;
+			a.cluster = ind->cluster_id;
+			a.profile = ind->profile_id;
+			a.srcEp = ind->dst_ep;
+			if ((h->extFc & 3) != 0) {
+				a.fc |= APS_FC_EXT;
+				a.extFc = 2; /* what 2.2.5.2.3 asks */
+				a.block = block;
+				a.ackBits = ackBits;
+			}
 		}
+		n = aps_hdrBuild(apdu, &a);
 		if (secured) {
 			peer = tl_zbExtAddrPtrByShortAddr(ind->src_short_addr);
 			apdu[0] |= APS_FC_SECURITY;
@@ -298,12 +295,8 @@ bool aps_ackSend(const aps_data_ind_t *ind, const aps_hdr_t *h, bool secured, bo
 /* A received acknowledgement, data or command, block or not. */
 static void rxAck(zb_buf_t *buf, u16 src, const aps_hdr_t *h)
 {
-	if (h->fc & APS_FC_ACKFMT) {
-		aps_txAckReceived(src, h);
-	} else if (h->fc & APS_FC_EXT) {
-		if (h->extFc == 1 || h->extFc == 2) {
-			(void)aps_fragAck(src, h);
-		}
+	if ((h->fc & (APS_FC_ACKFMT | APS_FC_EXT)) == APS_FC_EXT) {
+		(void)aps_fragAck(src, h); /* checks extFc */
 	} else {
 		aps_txAckReceived(src, h);
 	}
@@ -335,8 +328,7 @@ static bool cmdAccepted(u8 id, u16 dst)
  * before the first one is posted, since the first post hands buf away. */
 static void deliverGroup(zb_buf_t *buf, const aps_data_ind_t *ind, u16 group)
 {
-	zb_buf_t *t[APS_EP_NUM_IN_GROUP_TBL];
-	u8 n = 0, cnt, i;
+	u8 n = 0, i;
 	u8 *eps;
 	u16 off;
 
@@ -354,19 +346,16 @@ static void deliverGroup(zb_buf_t *buf, const aps_data_ind_t *ind, u16 group)
 	}
 	off = (u16)(ind->asdu - buf->buf);
 
-	cnt = 1;
-	for (i = 1; i < n; i++) {
-		t[i] = zb_buf_allocate();
-		if (t[i] == NULL) {
-			break; /* bounded: the remaining members do not get it */
-		}
-		memcpy(t[i]->buf, buf->buf, ZB_BUF_SIZE);
-		cnt++;
-	}
-	for (i = 0; i < cnt; i++) {
-		zb_buf_t *tgt = (i == 0) ? buf : t[i];
+	for (i = 0; i < n; i++) {
+		zb_buf_t *tgt = (i + 1 < n) ? zb_buf_allocate() : NULL;
 		aps_data_ind_t x = *ind;
 
+		if (tgt == NULL) {
+			tgt = buf; /* the last one, or no memory for more */
+			n = (u8)(i + 1);
+		} else {
+			memcpy(tgt->buf, buf->buf, ZB_BUF_SIZE);
+		}
 		x.dst_addr_mode = APS_SHORT_GROUPADDR_NOEP;
 		x.dst_addr = group;
 		x.dst_ep = eps[i];
@@ -384,13 +373,12 @@ void aps_nwk_data_indication_cb(void *p)
 	nlde_data_ind_t nd;
 	aps_hdr_t h;
 	aps_data_ind_t ind;
-	ss_apsSecInfo_t sec;
 	ss_apsCmdInd_t ci;
 	u8 *frame;
 	u8 *payload;
 	u8 payloadLen, auxLen = 0;
 	u16 nsduOff, groupAddr = 0;
-	bool secured = FALSE, nwkSecured, isCmd, groupAps, groupNwk, ackOk;
+	bool secured = FALSE, nwkSecured, isCmd, groupAps, groupNwk, group, ackOk;
 
 	memcpy(&nd, buf->buf, sizeof nd);
 	if (nd.nsdu == NULL || nd.nsduLen == 0 || nd.nsdu < buf->buf) {
@@ -421,6 +409,8 @@ void aps_nwk_data_indication_cb(void *p)
 	isCmd = APS_FC_TYPE(h.fc) == APS_FC_CMD;
 	groupAps = !isCmd && APS_FC_DELIVERY(h.fc) == APS_DELIVERY_GROUP;
 
+	group = groupAps || groupNwk;
+
 	if (isCmd) {
 		/* Commands are never fragmented: an extended header is dropped
 		 * silently (aps.md 8.2). */
@@ -436,18 +426,18 @@ void aps_nwk_data_indication_cb(void *p)
 			return;
 		}
 	}
-	if (groupAps || groupNwk) {
+	if (group) {
 		groupAddr = groupNwk ? nd.dstAddr : h.group;
 	}
 
 	/* 3. move the APDU to its final place, then remove APS security there */
 	frame = buf->buf + RX_IND_OFF;
 	memmove(frame, nd.nsdu, nd.nsduLen);
-	memset(&sec, 0, sizeof sec);
+	memset(&ci, 0, sizeof ci);
 	if (h.fc & APS_FC_SECURITY) {
 		u8 len = nd.nsduLen;
 
-		if (!ss_apsUnsecure(frame, h.hdrLen, &len, nd.srcAddr, &auxLen, &sec)) {
+		if (!ss_apsUnsecure(frame, h.hdrLen, &len, nd.srcAddr, &auxLen, &ci.sec)) {
 			zb_buf_free(buf);
 			return;
 		}
@@ -470,10 +460,9 @@ void aps_nwk_data_indication_cb(void *p)
 	}
 
 	memset(&ind, 0, sizeof ind);
-	ind.dst_addr_mode =
-		(groupAps || groupNwk) ? APS_SHORT_GROUPADDR_NOEP : APS_SHORT_DSTADDR_WITHEP;
+	ind.dst_addr_mode = (group) ? APS_SHORT_GROUPADDR_NOEP : APS_SHORT_DSTADDR_WITHEP;
 	ind.dst_ep = h.dstEp;
-	ind.dst_addr = (groupAps || groupNwk) ? groupAddr : nd.dstAddr;
+	ind.dst_addr = (group) ? groupAddr : nd.dstAddr;
 	ind.src_addr_mode = APS_SHORT_SRCADDR_WITHEP;
 	ind.src_ep = h.srcEp;
 	ind.src_short_addr = nd.srcAddr;
@@ -525,7 +514,6 @@ void aps_nwk_data_indication_cb(void *p)
 	}
 
 	if (isCmd) {
-		memset(&ci, 0, sizeof ci);
 		ci.cmd = ind.asdu;
 		ci.len = payloadLen;
 		ci.srcAddr = nd.srcAddr;
@@ -533,11 +521,10 @@ void aps_nwk_data_indication_cb(void *p)
 		ci.srcMacAddr = nd.srcMacAddr;
 		ci.nwkSecured = nwkSecured;
 		ci.apsSecured = secured;
-		ci.sec = sec;
 		ss_apsCmdHandle(buf, &ci);
 		return;
 	}
-	if (groupAps || groupNwk) {
+	if (group) {
 		deliverGroup(buf, &ind, groupAddr);
 		return;
 	}

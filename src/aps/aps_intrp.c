@@ -30,45 +30,20 @@ u16 aps_interPanPeerPanId;
 /* What the confirm of a sent frame needs. NWK reports only the handle. */
 #define INTRP_PENDING 4
 
-static struct {
-	bool used;
-	u8 handle;
-	u8 dstMode;
-	tl_zb_addr_t dst;
-	u8 srcEp;
-	u8 dstEp;
-	u16 cluster;
-	u8 apsCnt;
-} _attribute_aligned_(4) intrpPending[INTRP_PENDING];
+/* A slot is busy while status is set. */
+static apsdeDataConf_t intrpPending[INTRP_PENDING];
 
 /* The oldest slot is reused when all are busy. */
 static u8 intrpNext;
-
-static void intrpDst(const aps_data_req_t *req, tl_zb_addr_t *dst)
-{
-	memset(dst, 0, sizeof *dst);
-	if (req->dst_addr_mode == APS_LONG_DSTADDR_WITHEP) {
-		memcpy(dst->extAddr, req->aps_addr.dst_ext_addr, EXT_ADDR_LEN);
-	} else if (req->dst_addr_mode == APS_SHORT_GROUPADDR_NOEP) {
-		dst->shortAddr = req->aps_addr.dst_group_addr;
-	} else {
-		dst->shortAddr = req->aps_addr.dst_short_addr;
-	}
-}
 
 static void intrpRemember(const aps_data_req_t *req)
 {
 	u8 i = intrpNext;
 
 	intrpNext = (u8)((intrpNext + 1) % INTRP_PENDING);
-	intrpPending[i].used = TRUE;
-	intrpPending[i].handle = req->handle;
-	intrpPending[i].dstMode = req->dst_addr_mode;
-	intrpDst(req, &intrpPending[i].dst);
-	intrpPending[i].srcEp = req->src_endpoint;
-	intrpPending[i].dstEp = req->aps_addr.dst_endpoint;
-	intrpPending[i].cluster = req->cluster_id;
-	intrpPending[i].apsCnt = req->apsCnt;
+	aps_cnfFill(&intrpPending[i], req);
+	intrpPending[i].status = TRUE;
+	intrpPending[i].dstEndpoint = req->aps_addr.dst_endpoint;
 }
 
 bool aps_interPanConfirm(u8 handle, u8 status)
@@ -76,11 +51,9 @@ bool aps_interPanConfirm(u8 handle, u8 status)
 	u8 i;
 
 	for (i = 0; i < INTRP_PENDING; i++) {
-		if (intrpPending[i].used && intrpPending[i].handle == handle) {
-			intrpPending[i].used = FALSE;
-			aps_confirm(handle, status, intrpPending[i].dstMode, &intrpPending[i].dst,
-				    intrpPending[i].srcEp, intrpPending[i].dstEp,
-				    intrpPending[i].cluster, intrpPending[i].apsCnt);
+		if (intrpPending[i].status && intrpPending[i].handle == handle) {
+			intrpPending[i].status = FALSE;
+			aps_confirm(&intrpPending[i], status);
 			return TRUE;
 		}
 	}
@@ -90,25 +63,24 @@ bool aps_interPanConfirm(u8 handle, u8 status)
 /* A request that could not be sent: its confirm goes out at once. */
 static void intrpFail(zb_buf_t *buf, const aps_data_req_t *req, u8 status)
 {
-	tl_zb_addr_t dst;
+	apsdeDataConf_t cnf;
 
 	zb_buf_free(buf);
 	if (req->handle >= 0x40) {
 		return; /* internal handles are not confirmed to AF */
 	}
-	intrpDst(req, &dst);
-	aps_confirm(req->handle, status, req->dst_addr_mode, &dst, req->src_endpoint,
-		    req->aps_addr.dst_endpoint, req->cluster_id, req->apsCnt);
+	aps_cnfFill(&cnf, req);
+	cnf.dstEndpoint = req->aps_addr.dst_endpoint;
+	aps_confirm(&cnf, status);
 }
 
 void aps_interPanSend(zb_buf_t *buf)
 {
 	aps_data_req_t req;
 	nlde_data_req_t nr;
-	u8 hdr[INTRP_HDR_GROUP];
+	aps_hdr_t h;
 	u8 hl, *nsdu;
 	u8 len;
-	u16 fc;
 	bool group;
 
 	memcpy(&req, buf->buf, sizeof req);
@@ -132,22 +104,16 @@ void aps_interPanSend(zb_buf_t *buf)
 		return;
 	}
 
-	fc = (u16)APS_FC_INTERPAN | (u16)((group ? APS_DELIVERY_GROUP : APS_DELIVERY_UNICAST) << 2);
-	hdr[0] = (u8)fc;
-	if (group) {
-		zbi_put16(hdr + 1, req.aps_addr.dst_group_addr);
-		zbi_put16(hdr + 3, req.cluster_id);
-		zbi_put16(hdr + 5, req.profile_id);
-	} else {
-		zbi_put16(hdr + 1, req.cluster_id);
-		zbi_put16(hdr + 3, req.profile_id);
-	}
-
 	/* The ASDU may lie anywhere in the buffer: move it first, then write the
 	 * header in front of it. */
 	nsdu = buf->buf + INTRP_STUB_OFF + 2;
 	memmove(nsdu + hl, req.asdu, len);
-	memcpy(nsdu, hdr, hl);
+	memset(&h, 0, sizeof h);
+	h.fc = (u8)(APS_FC_INTERPAN | ((group ? APS_DELIVERY_GROUP : APS_DELIVERY_UNICAST) << 2));
+	h.group = req.aps_addr.dst_group_addr;
+	h.cluster = req.cluster_id;
+	h.profile = req.profile_id;
+	(void)aps_hdrBuild(nsdu, &h);
 
 	memset(&nr, 0, sizeof nr);
 	nr.nsdu = nsdu;

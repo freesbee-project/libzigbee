@@ -58,6 +58,19 @@ static bool entryEqual(const aps_binding_entry_t *a, const aps_binding_entry_t *
 	       a->dstExtAddrInfo.dstEp == b->dstExtAddrInfo.dstEp;
 }
 
+/* Index of the binding among the first n entries, or n. */
+static u8 bindFind(const aps_binding_entry_t *key, u8 n)
+{
+	u8 i;
+
+	for (i = 0; i < n; i++) {
+		if (entryEqual(&g_apsBindingTbl[i], key)) {
+			break;
+		}
+	}
+	return i;
+}
+
 static u8 bindCount(void)
 {
 	u8 i, n = bindSize(), cnt = 0;
@@ -73,30 +86,12 @@ static u8 bindCount(void)
 /* Removes entry i of count used entries, closing the gap. */
 static void bindRemoveAt(u8 i, u8 count)
 {
-	u8 j;
-
-	for (j = i; j + 1 < count; j++) {
-		g_apsBindingTbl[j] = g_apsBindingTbl[j + 1];
-	}
+	memmove(&g_apsBindingTbl[i], &g_apsBindingTbl[i + 1],
+		(u32)(count - 1 - i) * sizeof(aps_binding_entry_t));
 	memset(&g_apsBindingTbl[count - 1], 0, sizeof(aps_binding_entry_t));
 }
 
 /* ---- NWK address marks (aps.md 10.3) -------------------------------------- */
-
-/* Index of the address map entry of an extended address, or FALSE. */
-static bool addrIndexOf(const u8 *ext, u16 *idx)
-{
-	u16 i;
-
-	for (i = 0; i < TL_ZB_NWK_ADDR_MAP_NUM; i++) {
-		if (g_nwkAddrMap.addrMap[i].used &&
-		    memcmp(g_nwkAddrMap.addrMap[i].extAddr, ext, EXT_ADDR_LEN) == 0) {
-			*idx = i;
-			return TRUE;
-		}
-	}
-	return FALSE;
-}
 
 /* Recomputes the mark and the stored mask of an extended address from the
  * table. The mask keeps entries 0..15; the mark also counts the others. */
@@ -122,7 +117,7 @@ static void nwkMarkUpdate(const u8 *ext)
 		}
 	}
 	(void)nwk_bindAddrInfoUpdate(&rec);
-	if (addrIndexOf(ext, &idx)) {
+	if (tl_idxByExtAddr(&idx, (u8 *)ext) == 0) {
 		tl_addrMappingForBind(any, idx);
 	}
 }
@@ -136,7 +131,7 @@ static void nwkUnmarkExt(const u8 *ext)
 	memset(&rec, 0, sizeof rec);
 	memcpy(rec.dstExtAddr, ext, EXT_ADDR_LEN);
 	(void)nwk_bindAddrInfoDelete(&rec);
-	if (addrIndexOf(ext, &idx)) {
+	if (tl_idxByExtAddr(&idx, (u8 *)ext) == 0) {
 		tl_addrMappingForBind(0, idx);
 	}
 }
@@ -145,21 +140,9 @@ static void nwkUnmarkExt(const u8 *ext)
 
 static bool bindWriteNow(void)
 {
-	u16 len = (u16)(bindSize() * BIND_REC_SIZE);
-	u8 *out;
-	u8 i;
-	bool ok;
-
-	out = ev_buf_allocate(len);
-	if (out == NULL) {
-		return FALSE;
-	}
-	for (i = 0; i < bindSize(); i++) {
-		memcpy(out + i * BIND_REC_SIZE, &g_apsBindingTbl[i], BIND_REC_SIZE);
-	}
-	ok = nv_flashWriteNew(1, NV_MODULE_APS, NV_ITEM_APS_BINDING_TABLE_V2, len, out) == NV_SUCC;
-	(void)ev_buf_free(out);
-	return ok;
+	return nv_flashWriteNew(1, NV_MODULE_APS, NV_ITEM_APS_BINDING_TABLE_V2,
+				(u16)(bindSize() * BIND_REC_SIZE),
+				(u8 *)g_apsBindingTbl) == NV_SUCC;
 }
 
 static void bindSaveTask(void *arg)
@@ -189,23 +172,14 @@ static void bindChanged(void)
  * duplicates; the rest is closed up. Run on a table read from NV. */
 static void bindSanitize(void)
 {
-	u8 i, out = 0, j, n = bindSize();
+	u8 i, out = 0, n = bindSize();
 
 	for (i = 0; i < n; i++) {
 		const aps_binding_entry_t *e = &g_apsBindingTbl[i];
-		bool dup = FALSE;
 
 		if (e->used != 1 ||
-		    (e->dstAddrMode != APS_SHORT_GROUPADDR_NOEP && !entryIsLong(e))) {
-			continue;
-		}
-		for (j = 0; j < out; j++) {
-			if (entryEqual(&g_apsBindingTbl[j], e)) {
-				dup = TRUE;
-				break;
-			}
-		}
-		if (dup) {
+		    (e->dstAddrMode != APS_SHORT_GROUPADDR_NOEP && !entryIsLong(e)) ||
+		    bindFind(e, out) < out) {
 			continue;
 		}
 		if (out != i) {
@@ -220,9 +194,9 @@ static void bindSanitize(void)
 
 /* ---- legacy table (aps.md 10.4) ------------------------------------------- */
 
-/* The IEEE address of a destination element of the old table: the NWK record
- * whose mask has bit d. */
-static bool legacyIeee(u8 d, u8 *ext)
+/* Walks the NV records of binding addresses of the old format. d < 0 removes
+ * them all; else the IEEE address of the record whose mask has bit d is read. */
+static bool legacyAddrRecords(int d, u8 *ext)
 {
 	u8 rec[BIND_ADDR_REC_LEN];
 	u8 s;
@@ -237,35 +211,16 @@ static bool legacyIeee(u8 d, u8 *ext)
 						s, i, BIND_ADDR_REC_LEN, rec) != NV_SUCC) {
 				continue;
 			}
-			if (((zbi_get16(rec) >> d) & 1u) != 0) {
+			if (d < 0) {
+				(void)nv_itemDeleteByIndex(NV_MODULE_ADDRESS_TABLE,
+							   NV_ITEM_ADDRESS_FOR_BIND, s, i);
+			} else if (((zbi_get16(rec) >> d) & 1u) != 0) {
 				memcpy(ext, rec + 2, EXT_ADDR_LEN);
 				return TRUE;
 			}
 		}
 	}
 	return FALSE;
-}
-
-/* Removes the NV records of binding addresses of the old format. */
-static void legacyAddrRecordsRemove(void)
-{
-	u8 s;
-	u8 end;
-	u16 i;
-
-	zbi_nvSectors(NV_MODULE_ADDRESS_TABLE, NV_ITEM_ADDRESS_FOR_BIND, BIND_ADDR_REC_LEN, &s,
-		      &end);
-	for (; s < end; s++) {
-		for (i = 0; i < BIND_IDX_NUM; i++) {
-			u8 rec[BIND_ADDR_REC_LEN];
-
-			if (nv_flashReadByIndex(NV_MODULE_ADDRESS_TABLE, NV_ITEM_ADDRESS_FOR_BIND,
-						s, i, BIND_ADDR_REC_LEN, rec) == NV_SUCC) {
-				(void)nv_itemDeleteByIndex(NV_MODULE_ADDRESS_TABLE,
-							   NV_ITEM_ADDRESS_FOR_BIND, s, i);
-			}
-		}
-	}
 }
 
 /* Appends the valid bindings of the old table of n elements to the table. */
@@ -279,7 +234,7 @@ static void legacyConvert(const u8 *old, u8 n)
 		boundTblMapList_t map;
 		aps_bind_tbl_t srcEl, dstEl;
 		aps_binding_entry_t cand;
-		u8 s, d, i;
+		u8 s, d;
 
 		memcpy(&map, old + mapOff + 2 * k, sizeof map);
 		s = map.srcTblIdx;
@@ -302,18 +257,13 @@ static void legacyConvert(const u8 *old, u8 n)
 			cand.groupAddr = dstEl.dst_table.group_addr;
 		} else {
 			cand.dstAddrMode = APS_LONG_DSTADDR_WITHEP;
-			if (!legacyIeee(d, cand.dstExtAddrInfo.extAddr)) {
+			if (!legacyAddrRecords(d, cand.dstExtAddrInfo.extAddr)) {
 				continue;
 			}
 			cand.dstExtAddrInfo.dstEp = dstEl.dst_table.long_addr.dst_end;
 		}
 
-		for (i = 0; i < bindSize() && i < used; i++) {
-			if (entryEqual(&g_apsBindingTbl[i], &cand)) {
-				break;
-			}
-		}
-		if (i < used) {
+		if (bindFind(&cand, used) < used) {
 			continue;
 		}
 		g_apsBindingTbl[used] = cand;
@@ -344,7 +294,7 @@ void aps_userBindingTblRestore(void *oldTbl, u16 tblSize, u16 eleNum)
 	 * write the next start converts again. */
 	if (bindWriteNow()) {
 		(void)nv_flashSingleItemRemove(NV_MODULE_APS, NV_ITEM_APS_BINDING_TABLE, tblSize);
-		legacyAddrRecordsRemove();
+		(void)legacyAddrRecords(-1, NULL);
 	}
 	/* The address records follow the converted table. */
 	for (i = 0; i < bindSize(); i++) {
@@ -359,7 +309,6 @@ void aps_userBindingTblRestore(void *oldTbl, u16 tblSize, u16 eleNum)
 void aps_bindInit(void)
 {
 	u16 len = (u16)(bindSize() * BIND_REC_SIZE);
-	u8 *tmp;
 	u8 i;
 	nv_sts_t sts;
 
@@ -367,8 +316,7 @@ void aps_bindInit(void)
 	bindSavePending = FALSE;
 	nv_itemLengthCheckAdd(NV_ITEM_APS_BINDING_TABLE_V2, len);
 
-	tmp = ev_buf_allocate(len);
-	if (tmp != NULL) {
+	{
 		u16 stored = 0;
 		u16 readLen = len;
 
@@ -379,18 +327,19 @@ void aps_bindInit(void)
 		    stored != 0 && stored < len && stored % BIND_REC_SIZE == 0) {
 			readLen = stored;
 		}
-		sts = nv_flashReadNew(1, NV_MODULE_APS, NV_ITEM_APS_BINDING_TABLE_V2, readLen, tmp);
+		sts = nv_flashReadNew(1, NV_MODULE_APS, NV_ITEM_APS_BINDING_TABLE_V2, readLen,
+				      (u8 *)g_apsBindingTbl);
 		if (sts == NV_SUCC) {
-			memcpy(g_apsBindingTbl, tmp, readLen);
 			bindSanitize();
-		} else if (sts == NV_ITEM_NOT_FOUND) {
+		} else {
+			memset(g_apsBindingTbl, 0, len);
+		}
+		if (sts == NV_ITEM_NOT_FOUND) {
 			/* Only when the new item is absent: migrate the old one, if its
 			 * length is that of a table of 1..8 elements. */
 			u16 oldLen = 0;
 			u8 n;
 
-			ev_buf_free(tmp);
-			tmp = NULL;
 			if (nv_flashSingleItemSizeGet(NV_MODULE_APS, NV_ITEM_APS_BINDING_TABLE,
 						      &oldLen) == NV_SUCC) {
 				for (n = 1; n <= BIND_LEGACY_MAX; n++) {
@@ -409,9 +358,6 @@ void aps_bindInit(void)
 			}
 		}
 	}
-	if (tmp != NULL) {
-		ev_buf_free(tmp);
-	}
 
 	/* The marks of the loaded bindings, in RAM only: NWK's own records are
 	 * loaded by NWK. */
@@ -419,7 +365,7 @@ void aps_bindInit(void)
 		u16 idx;
 
 		if (g_apsBindingTbl[i].used && entryIsLong(&g_apsBindingTbl[i]) &&
-		    addrIndexOf(g_apsBindingTbl[i].dstExtAddrInfo.extAddr, &idx)) {
+		    tl_idxByExtAddr(&idx, g_apsBindingTbl[i].dstExtAddrInfo.extAddr) == 0) {
 			tl_addrMappingForBind(1, idx);
 		}
 	}
@@ -427,10 +373,25 @@ void aps_bindInit(void)
 
 /* ---- SDK functions -------------------------------------------------------- */
 
+static void bindKey(aps_binding_entry_t *key, const aps_me_bind_req_t *amr)
+{
+	memset(key, 0, sizeof *key);
+	key->used = 1;
+	key->clusterId = (u16)(amr->cid16_l | ((u16)amr->cid16_h << 8));
+	key->srcEp = amr->src_ep;
+	key->dstAddrMode = amr->dst_addr_mode;
+	if (entryIsLong(key)) {
+		memcpy(key->dstExtAddrInfo.extAddr, amr->dst_ext_addr, EXT_ADDR_LEN);
+		key->dstExtAddrInfo.dstEp = amr->dst_ep;
+	} else {
+		key->groupAddr = amr->dst_group_addr;
+	}
+}
+
 aps_status_t aps_me_bind_req(aps_me_bind_req_t *amr)
 {
 	aps_binding_entry_t cand;
-	u8 used = bindCount(), i;
+	u8 used = bindCount();
 
 	if (used >= bindSize()) {
 		return APS_STATUS_TABLE_FULL;
@@ -440,22 +401,9 @@ aps_status_t aps_me_bind_req(aps_me_bind_req_t *amr)
 		return APS_STATUS_INVALID_PARAMETER;
 	}
 
-	memset(&cand, 0, sizeof cand);
-	cand.used = 1;
-	cand.clusterId = (u16)(amr->cid16_l | ((u16)amr->cid16_h << 8));
-	cand.srcEp = amr->src_ep;
-	cand.dstAddrMode = amr->dst_addr_mode;
-	if (entryIsLong(&cand)) {
-		memcpy(cand.dstExtAddrInfo.extAddr, amr->dst_ext_addr, EXT_ADDR_LEN);
-		cand.dstExtAddrInfo.dstEp = amr->dst_ep;
-	} else {
-		cand.groupAddr = amr->dst_group_addr;
-	}
-
-	for (i = 0; i < used; i++) {
-		if (entryEqual(&g_apsBindingTbl[i], &cand)) {
-			return APS_STATUS_SUCCESS;
-		}
+	bindKey(&cand, amr);
+	if (bindFind(&cand, used) < used) {
+		return APS_STATUS_SUCCESS;
 	}
 	g_apsBindingTbl[used] = cand;
 	if (entryIsLong(&cand)) {
@@ -470,36 +418,17 @@ aps_status_t aps_me_unbind_req(aps_me_unbind_req_t *amr)
 	aps_binding_entry_t key;
 	u8 count = bindCount(), i;
 
-	memset(&key, 0, sizeof key);
-	key.used = 1;
-	key.clusterId = (u16)(amr->cid16_l | ((u16)amr->cid16_h << 8));
-	key.srcEp = amr->src_ep;
-	key.dstAddrMode = amr->dst_addr_mode;
+	bindKey(&key, amr);
+	i = bindFind(&key, count);
+	if (i == count) {
+		return APS_STATUS_INVALID_BINDING;
+	}
+	bindRemoveAt(i, count);
 	if (entryIsLong(&key)) {
-		memcpy(key.dstExtAddrInfo.extAddr, amr->dst_ext_addr, EXT_ADDR_LEN);
-		key.dstExtAddrInfo.dstEp = amr->dst_ep;
-	} else {
-		key.groupAddr = amr->dst_group_addr;
+		nwkMarkUpdate(key.dstExtAddrInfo.extAddr);
 	}
-
-	for (i = 0; i < count; i++) {
-		if (entryEqual(&g_apsBindingTbl[i], &key)) {
-			u8 ext[EXT_ADDR_LEN];
-			bool wasLong = entryIsLong(&g_apsBindingTbl[i]);
-
-			if (wasLong) {
-				memcpy(ext, g_apsBindingTbl[i].dstExtAddrInfo.extAddr,
-				       EXT_ADDR_LEN);
-			}
-			bindRemoveAt(i, count);
-			if (wasLong) {
-				nwkMarkUpdate(ext);
-			}
-			bindChanged();
-			return APS_STATUS_SUCCESS;
-		}
-	}
-	return APS_STATUS_INVALID_BINDING;
+	bindChanged();
+	return APS_STATUS_SUCCESS;
 }
 
 aps_status_t aps_search_dst_from_bind_tbl(aps_data_req_t *apsreq, bind_dst_list_tbl *bindList)

@@ -38,7 +38,8 @@ typedef struct {
 	bool used;
 	bool secure;
 	bool nwkSecure;
-	u8 *data; /* copy of the ASDU, an event buffer */
+	bool waiting; /* for the acknowledgement */
+	u8 *data;     /* copy of the ASDU, an event buffer */
 	u16 len;
 	u8 blockSize;
 	u8 total; /* blocks */
@@ -50,21 +51,14 @@ typedef struct {
 	u8 nwkStatus; /* of the last block NWK could not send, 0 if none */
 	u8 radius;
 	u8 handles[FRAG_WINDOW_MAX]; /* NWK handle of each window position */
-	u8 apsCnt;
-	u8 srcEp;
-	u8 dstEp;
-	u8 dstMode; /* APS destination mode */
-	u8 handle;  /* request handle */
-	u16 cluster;
 	u16 profile;
 	u16 dstShort;
 	addrExt_t dstExt;
-	tl_zb_addr_t dstAddr;
+	apsdeDataConf_t cnf; /* sent when the transaction ends */
 } _attribute_aligned_(4) fragTx_t;
 
 static fragTx_t tx;
-static ev_timer_event_t txStepEvt;
-static ev_timer_event_t txAckEvt;
+static ev_timer_event_t txEvt; /* interframe delay or acknowledgement wait */
 
 static void armTimer(ev_timer_event_t *evt, ev_timer_callback_t cb, u32 ms)
 {
@@ -95,6 +89,10 @@ static u8 maskOf(u8 n)
 	return (u8)((1u << n) - 1u);
 }
 
+/* Octet count of the positions of the window in flight is winLen; this is its
+ * mask. */
+static u8 txWindow(void);
+
 static u8 apsWindow(void)
 {
 	u8 w = aps_ib.aps_max_window_size;
@@ -112,22 +110,19 @@ static u32 interframeMs(void)
 	return d == 0 ? FRAG_INTERFRAME_DEFAULT : d;
 }
 
+static u8 txWindow(void)
+{
+	return maskOf(winLen(tx.winStart, tx.winSize, tx.total));
+}
+
 static void txFinish(u8 status)
 {
-	tl_zb_addr_t dst;
-	u8 mode = tx.dstMode;
-	u8 srcEp = tx.srcEp;
-	u8 dstEp = tx.dstEp;
-	u16 cluster = tx.cluster;
-	u8 handle = tx.handle;
-	u8 cnt = tx.apsCnt;
+	apsdeDataConf_t cnf = tx.cnf;
 
-	memcpy(&dst, &tx.dstAddr, sizeof dst);
-	disarmTimer(&txStepEvt);
-	disarmTimer(&txAckEvt);
+	disarmTimer(&txEvt);
 	ev_buf_free(tx.data);
 	memset(&tx, 0, sizeof tx);
-	aps_confirm(handle, status, mode, &dst, srcEp, dstEp, cluster, cnt);
+	aps_confirm(&cnf, status);
 }
 
 /* Sends window position pos as one block (2.2.8.4.5). */
@@ -158,11 +153,11 @@ static u8 blockSend(u8 pos, bool ackReq)
 	memset(&h, 0, sizeof h);
 	h.fc = APS_FC_DATA | (APS_DELIVERY_UNICAST << 2) | APS_FC_EXT |
 	       (ackReq ? APS_FC_ACKREQ : 0);
-	h.dstEp = tx.dstEp;
-	h.cluster = tx.cluster;
+	h.dstEp = tx.cnf.dstEndpoint;
+	h.cluster = tx.cnf.clusterId;
 	h.profile = tx.profile;
-	h.srcEp = tx.srcEp;
-	h.counter = tx.apsCnt;
+	h.srcEp = tx.cnf.srcEndpoint;
+	h.counter = tx.cnf.apsCnt;
 	h.extFc = (idx == 0) ? 1 : 2;
 	h.block = (idx == 0) ? tx.total : idx;
 	hl = aps_hdrBuild(tmp, &h);
@@ -191,17 +186,17 @@ static u8 blockSend(u8 pos, bool ackReq)
 }
 
 static int stepCb(void *arg);
-static int ackCb(void *arg);
 
-/* Starts the step timer, which repeats once per interframe delay. Not called
- * from the step callback itself: a timer does not re-arm itself there. */
+/* Starts the sender's timer. Not called from its callback: a timer does not
+ * re-arm itself there, the callback returns the next period. */
 static void scheduleStep(void)
 {
-	armTimer(&txStepEvt, stepCb, (u32)interframeMs());
+	tx.waiting = FALSE;
+	armTimer(&txEvt, stepCb, (u32)interframeMs());
 }
 
-/* Step callback: one block per interframe delay. The acknowledgement wait
- * starts after the last block of the batch. Returns 0 to repeat, -1 to stop. */
+/* One block per interframe delay, then the acknowledgement wait; when that runs
+ * out, what is missing is sent again. Returns the next period, -1 to stop. */
 static int sendStep(void)
 {
 	u8 pos, st;
@@ -210,9 +205,19 @@ static int sendStep(void)
 	if (!tx.used) {
 		return -1;
 	}
+	if (tx.waiting) {
+		if (tx.retries == 0) {
+			txFinish(tx.nwkStatus != 0 ? tx.nwkStatus : APS_STATUS_NO_ACK);
+			return -1;
+		}
+		tx.retries--;
+		tx.waiting = FALSE;
+		tx.sendMask = (u8)(txWindow() & ~tx.ackedMask);
+		return (int)interframeMs();
+	}
 	if (tx.sendMask == 0) {
-		armTimer(&txAckEvt, ackCb, (u32)APS_ACK_EXPIRY * 1000u);
-		return -1;
+		tx.waiting = TRUE;
+		return (int)(APS_ACK_EXPIRY * 1000u);
 	}
 	for (pos = 0; !(tx.sendMask & (1u << pos)); pos++) {
 		/* the lowest set bit */
@@ -220,7 +225,6 @@ static int sendStep(void)
 	last = (tx.sendMask & (u8) ~(1u << pos)) == 0;
 
 	st = blockSend(pos, last);
-	/* A positive value is the next period of the timer. */
 	if (st == FRAG_NOBUF) {
 		return (int)interframeMs();
 	}
@@ -238,31 +242,6 @@ static int stepCb(void *arg)
 	return sendStep();
 }
 
-/* Acknowledgement wait ran out: resend what is missing, if retries are left. */
-static void ackTimeout(void)
-{
-	u8 n;
-
-	if (!tx.used) {
-		return;
-	}
-	if (tx.retries == 0) {
-		txFinish(tx.nwkStatus != 0 ? tx.nwkStatus : APS_STATUS_NO_ACK);
-		return;
-	}
-	tx.retries--;
-	n = winLen(tx.winStart, tx.winSize, tx.total);
-	tx.sendMask = (u8)(maskOf(n) & ~tx.ackedMask);
-	scheduleStep();
-}
-
-static int ackCb(void *arg)
-{
-	(void)arg;
-	ackTimeout();
-	return -1;
-}
-
 bool aps_fragAck(u16 src, const aps_hdr_t *h)
 {
 	u8 n, mask, ack;
@@ -271,32 +250,29 @@ bool aps_fragAck(u16 src, const aps_hdr_t *h)
 	    !(h->fc & APS_FC_EXT) || h->extFc == 0 || h->extFc > 2) {
 		return FALSE;
 	}
-	if (src != tx.dstShort || h->counter != tx.apsCnt || h->cluster != tx.cluster ||
-	    h->profile != tx.profile || h->dstEp != tx.srcEp || h->srcEp != tx.dstEp ||
-	    h->block != tx.winStart) {
+	if (src != tx.dstShort || h->counter != tx.cnf.apsCnt || h->cluster != tx.cnf.clusterId ||
+	    h->profile != tx.profile || h->dstEp != tx.cnf.srcEndpoint ||
+	    h->srcEp != tx.cnf.dstEndpoint || h->block != tx.winStart) {
 		return FALSE;
 	}
-	disarmTimer(&txAckEvt);
+	disarmTimer(&txEvt);
 	tx.nwkStatus = 0;
 
 	n = winLen(tx.winStart, tx.winSize, tx.total);
-	mask = maskOf(n);
+	mask = txWindow();
 	ack = h->ackBits & mask;
 	if (ack == mask) {
 		tx.winStart = (u8)(tx.winStart + n);
-		tx.ackedMask = 0;
 		if (tx.winStart >= tx.total) {
 			txFinish(APS_STATUS_SUCCESS);
 			return TRUE;
 		}
-		n = winLen(tx.winStart, tx.winSize, tx.total);
-		tx.sendMask = maskOf(n);
-		tx.retries = APS_MAX_FRAME_RETRIES;
-	} else {
-		tx.ackedMask = ack;
-		tx.sendMask = (u8)(mask & ~ack);
-		tx.retries = APS_MAX_FRAME_RETRIES;
+		mask = txWindow();
+		ack = 0;
 	}
+	tx.ackedMask = ack;
+	tx.sendMask = (u8)(mask & ~ack);
+	tx.retries = APS_MAX_FRAME_RETRIES;
 	scheduleStep();
 	return TRUE;
 }
@@ -323,16 +299,6 @@ bool aps_fragNwkConfirm(u8 handle, u8 status)
 	return FALSE;
 }
 
-static void confirmReq(const aps_data_req_t *req, u8 status)
-{
-	tl_zb_addr_t dst;
-	u8 ep = (req->dst_addr_mode == APS_SHORT_GROUPADDR_NOEP) ? 0 : req->aps_addr.dst_endpoint;
-
-	memcpy(&dst, &req->aps_addr, sizeof dst);
-	aps_confirm(req->handle, status, req->dst_addr_mode, &dst, req->src_endpoint, ep,
-		    req->cluster_id, req->apsCnt);
-}
-
 /* A request to the device itself: indicated whole, without blocks. */
 static u8 selfDeliver(const aps_data_req_t *req, const u8 *asdu, u16 length)
 {
@@ -346,7 +312,7 @@ static u8 selfDeliver(const aps_data_req_t *req, const u8 *asdu, u16 length)
 	zbi_put16(d + sizeof(aps_data_ind_t), length);
 	ind->asdu = d + FRAG_EV_HDR;
 	memcpy(ind->asdu, asdu, length);
-	confirmReq(req, APS_STATUS_SUCCESS);
+	aps_reqConfirm(req, APS_STATUS_SUCCESS);
 	(void)tl_zbTaskPost(af_aps_data_fragment_entry, d); /* consumes d in any case */
 	return 0;
 }
@@ -359,6 +325,7 @@ u8 apsDataFragmentRequest(aps_data_req_t *dataReq, u8 *asdu, u16 length)
 	u16 ext_idx = 0;
 	addrExt_t ext;
 	bool secure, unicast;
+	u8 st;
 
 	if (tx.used) {
 		return 4;
@@ -399,23 +366,20 @@ u8 apsDataFragmentRequest(aps_data_req_t *dataReq, u8 *asdu, u16 length)
 
 			if (tl_zbShortAddrByExtAddr(&short_, ext, &idx) != 0 ||
 			    !ZBI_IS_UNICAST(short_)) {
-				ev_buf_free(copy);
-				confirmReq(dataReq, APS_STATUS_NO_SHORT_ADDRESS);
-				return 0;
+				st = APS_STATUS_NO_SHORT_ADDRESS;
+				goto fail;
 			}
 		}
 	}
 	if (!unicast) {
-		ev_buf_free(copy);
-		confirmReq(dataReq, APS_STATUS_NOT_SUPPORTED);
-		return 0;
+		st = APS_STATUS_NOT_SUPPORTED;
+		goto fail;
 	}
 	secure = (dataReq->tx_options & APS_TX_OPT_SECURITY_ENABLED) != 0;
 	if (secure && dataReq->dst_addr_mode == APS_SHORT_DSTADDR_WITHEP &&
 	    tl_zbExtAddrByShortAddr(short_, ext, &ext_idx) != 0) {
-		ev_buf_free(copy);
-		confirmReq(dataReq, APS_STATUS_SECURITY_FAIL);
-		return 0;
+		st = APS_STATUS_SECURITY_FAIL;
+		goto fail;
 	}
 
 	memset(&tx, 0, sizeof tx);
@@ -428,21 +392,19 @@ u8 apsDataFragmentRequest(aps_data_req_t *dataReq, u8 *asdu, u16 length)
 	tx.total = (u8)total;
 	tx.winSize = apsWindow();
 	tx.winStart = 0;
-	tx.sendMask = maskOf(winLen(0, tx.winSize, tx.total));
+	tx.sendMask = txWindow();
 	tx.retries = APS_MAX_FRAME_RETRIES;
 	tx.radius = dataReq->radius;
-	tx.apsCnt = dataReq->apsCnt;
-	tx.srcEp = dataReq->src_endpoint;
-	tx.dstEp = dataReq->aps_addr.dst_endpoint;
-	tx.dstMode = dataReq->dst_addr_mode;
-	tx.handle = dataReq->handle;
-	tx.cluster = dataReq->cluster_id;
 	tx.profile = dataReq->profile_id;
 	tx.dstShort = short_;
 	memcpy(tx.dstExt, ext, sizeof(addrExt_t));
-	memcpy(&tx.dstAddr, &dataReq->aps_addr, sizeof tx.dstAddr);
+	aps_cnfFill(&tx.cnf, dataReq);
 
-	armTimer(&txStepEvt, stepCb, 1);
+	armTimer(&txEvt, stepCb, 1);
+	return 0;
+fail:
+	ev_buf_free(copy);
+	aps_reqConfirm(dataReq, st);
 	return 0;
 }
 
@@ -459,22 +421,12 @@ typedef struct {
 	u8 winStart;   /* first block of the window being received */
 	u8 winSize;
 	bool winAcked; /* the window was acknowledged once */
-	u8 got[FRAG_MAX_BLOCKS / 8 + 1];
-	u8 *ev; /* event buffer: indication, length, ASDU */
+	u8 got;        /* blocks of the window, bit 0: winStart */
+	u8 *ev;        /* event buffer: indication, length, ASDU */
 } _attribute_aligned_(4) fragRx_t;
 
 static fragRx_t rx;
 static ev_timer_event_t rxEvt;
-
-static bool gotBlock(u8 k)
-{
-	return (rx.got[k >> 3] & (u8)(1u << (k & 7))) != 0;
-}
-
-static void setGot(u8 k)
-{
-	rx.got[k >> 3] |= (u8)(1u << (k & 7));
-}
 
 /* Bitfield of the window: 1 for received blocks and for positions beyond the
  * window or the last block (aps.md 8.2). */
@@ -485,7 +437,7 @@ static u8 windowBits(void)
 	for (i = 0; i < FRAG_WINDOW_MAX; i++) {
 		u8 k = (u8)(rx.winStart + i);
 
-		if (i >= rx.winSize || k >= rx.total || gotBlock(k)) {
+		if (i >= rx.winSize || k >= rx.total || (rx.got & (1u << i))) {
 			bits |= (u8)(1u << i);
 		}
 	}
@@ -582,7 +534,7 @@ void aps_fragReceive(zb_buf_t *buf, const aps_data_ind_t *ind, const aps_hdr_t *
 		rx.winStart = 0;
 		rx.winSize = ws;
 		rx.winAcked = FALSE;
-		memset(rx.got, 0, sizeof rx.got);
+		rx.got = 0;
 		/* The sender may vanish before anything is acknowledged. */
 		rxArm();
 	}
@@ -591,8 +543,7 @@ void aps_fragReceive(zb_buf_t *buf, const aps_data_ind_t *ind, const aps_hdr_t *
 		/* Remembered until the timer ends: repetitions are acknowledged only. */
 		k = first ? 0 : h->block;
 		if (k < rx.total) {
-			rxAck(ind, h, secured, nwkSecured, (u8)((k / rx.winSize) * rx.winSize),
-			      0xff);
+			goto ackAgain;
 		}
 		zb_buf_free(buf);
 		return;
@@ -615,6 +566,7 @@ void aps_fragReceive(zb_buf_t *buf, const aps_data_ind_t *ind, const aps_hdr_t *
 	}
 	if (k < rx.winStart) {
 		/* A block of a completed window: acknowledged again (aps.md 8.2). */
+ackAgain:
 		rxAck(ind, h, secured, nwkSecured, (u8)((k / rx.winSize) * rx.winSize), 0xff);
 		zb_buf_free(buf);
 		return;
@@ -627,11 +579,11 @@ void aps_fragReceive(zb_buf_t *buf, const aps_data_ind_t *ind, const aps_hdr_t *
 		zb_buf_free(buf);
 		return;
 	}
-	if (!gotBlock(k)) {
+	if (!(rx.got & (1u << (k - rx.winStart)))) {
 		u8 *dst = rx.ev + FRAG_EV_HDR + (u32)k * rx.blockSize;
 
 		memcpy(dst, ind->asdu, len);
-		setGot(k);
+		rx.got |= (u8)(1u << (k - rx.winStart));
 		if (k == total - 1) {
 			rx.totalLen = (u16)((u32)k * rx.blockSize + len);
 		}
@@ -648,6 +600,7 @@ void aps_fragReceive(zb_buf_t *buf, const aps_data_ind_t *ind, const aps_hdr_t *
 			if ((bits & maskOf(n)) == maskOf(n)) {
 				rx.winStart = (u8)(rx.winStart + n);
 				rx.winAcked = FALSE;
+				rx.got = 0;
 				if (rx.winStart >= rx.total) {
 					rxDeliver();
 				}
@@ -661,8 +614,7 @@ void aps_fragReceive(zb_buf_t *buf, const aps_data_ind_t *ind, const aps_hdr_t *
 
 void aps_fragInit(void)
 {
-	disarmTimer(&txStepEvt);
-	disarmTimer(&txAckEvt);
+	disarmTimer(&txEvt);
 	disarmTimer(&rxEvt);
 	memset(&tx, 0, sizeof tx);
 	memset(&rx, 0, sizeof rx);
