@@ -12,6 +12,11 @@
 #include "gp_base.h"
 #include "zb_af.h"
 
+/* The library defines these, so it aligns them (zbi.h). */
+extern gp_data_ind_entry_t g_gpDataIndSecReqTab[] _attribute_aligned_(4);
+extern gp_data_req_pending_t gpTxQueue _attribute_aligned_(4);
+extern gp_base_t g_gpBaseCtx _attribute_aligned_(4);
+
 #if ZB_ROUTER_ROLE
 
 #define GP_CHANNEL_BASE                11 /* channel numbers are offsets from this */
@@ -181,53 +186,33 @@ bool gpSecKeyTypeMappingChk(u8 secKeyTypeInProxy, u8 secKeyTypeFromGPDF)
 gpSecRsp_status_t gpKeyRecovery(u8 gpdfKeyType, u8 entryKeyType, u8 *entryKey,
 				gpSecRsp_status_t status, u8 *pKeyType, u8 *pKey)
 {
-	bool keyBit = (gpdfKeyType & 0x01) != 0;
+	const u8 *key = entryKey;
+	bool found = gpKeyNonZero(key);
 
-	if (keyBit) {
+	if ((gpdfKeyType & 0x01) != 0) {
 		/* Individual key only. */
-		if ((entryKeyType != GP_KEY_TYPE_OUT_OF_THE_BOX &&
-		     entryKeyType != GP_KEY_TYPE_DERIVED_INDIVIDUAL) ||
-		    !gpKeyNonZero(entryKey)) {
-			return GP_SEC_RSP_STATUS_DROP_FRAME;
+		found = found && (entryKeyType == GP_KEY_TYPE_OUT_OF_THE_BOX ||
+				  entryKeyType == GP_KEY_TYPE_DERIVED_INDIVIDUAL);
+	} else if (entryKeyType >= GP_KEY_TYPE_NWK && entryKeyType <= 3) {
+		/* A shared key: the entry's, the shared one of the same type, and
+		 * for type 1 the NWK key. */
+		if (!found && zclGpAttr_gpSharedSecKeyType == entryKeyType) {
+			key = zclGpAttr_gpSharedSecKey;
+			found = gpKeyNonZero(key);
 		}
-		*pKeyType = entryKeyType;
-		memcpy(pKey, entryKey, GP_KEY_LEN);
-		return status;
+		if (!found && entryKeyType == GP_KEY_TYPE_NWK) {
+			key = ss_ib.nwkSecurMaterialSet[ss_ib.activeSecureMaterialIndex].key;
+			found = gpKeyNonZero(key);
+		}
+	} else {
+		found = FALSE;
 	}
-	if (entryKeyType == GP_KEY_TYPE_NWK) {
-		if (gpKeyNonZero(entryKey)) {
-			*pKeyType = GP_KEY_TYPE_NWK;
-			memcpy(pKey, entryKey, GP_KEY_LEN);
-			return status;
-		}
-		if (zclGpAttr_gpSharedSecKeyType == GP_KEY_TYPE_NWK &&
-		    gpKeyNonZero(zclGpAttr_gpSharedSecKey)) {
-			*pKeyType = GP_KEY_TYPE_NWK;
-			memcpy(pKey, zclGpAttr_gpSharedSecKey, GP_KEY_LEN);
-			return status;
-		}
-		if (gpKeyNonZero(ss_ib.nwkSecurMaterialSet[ss_ib.activeSecureMaterialIndex].key)) {
-			*pKeyType = GP_KEY_TYPE_NWK;
-			memcpy(pKey, ss_ib.nwkSecurMaterialSet[ss_ib.activeSecureMaterialIndex].key,
-			       GP_KEY_LEN);
-			return status;
-		}
+	if (!found) {
 		return GP_SEC_RSP_STATUS_DROP_FRAME;
 	}
-	if (entryKeyType == 2 || entryKeyType == 3) {
-		if (gpKeyNonZero(entryKey)) {
-			*pKeyType = entryKeyType;
-			memcpy(pKey, entryKey, GP_KEY_LEN);
-			return status;
-		}
-		if (zclGpAttr_gpSharedSecKeyType == entryKeyType &&
-		    gpKeyNonZero(zclGpAttr_gpSharedSecKey)) {
-			*pKeyType = entryKeyType;
-			memcpy(pKey, zclGpAttr_gpSharedSecKey, GP_KEY_LEN);
-			return status;
-		}
-	}
-	return GP_SEC_RSP_STATUS_DROP_FRAME;
+	*pKeyType = entryKeyType;
+	memcpy(pKey, key, GP_KEY_LEN);
+	return status;
 }
 
 bool gpDataIndDuplicateFind(u8 appId, gpdId_t gpdId, u32 secFrameCounter, u8 handle)

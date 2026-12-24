@@ -65,6 +65,13 @@ static void rspSend(const aps_data_ind_t *ind, const u8 *pdu, u8 len)
 	(void)zdp_frameSend(ind->src_short_addr, (u16)(ind->cluster_id | 0x8000), pdu, len);
 }
 
+/* Sends the response and releases the request. */
+static void rspDone(zb_buf_t *b, const u8 *pdu, u8 len)
+{
+	rspSend((const aps_data_ind_t *)b->buf, pdu, len);
+	(void)zb_buf_free(b);
+}
+
 #if ZB_ROUTER_ROLE
 /* An end-device child of this device (zdo.md 6.2). */
 static bool isEdChild(const tl_zb_normal_neighbor_entry_t *e)
@@ -177,16 +184,21 @@ static u8 appEndpoints(u8 *list, u8 max)
 	return n;
 }
 
-static bool listHas(const u16 *lst, u8 n, u16 cluster)
+/* Whether one of the cnt little-endian cluster ids at req is in lst. */
+static bool listMatch(const u16 *lst, u8 n, const u8 *req, u8 cnt)
 {
-	u8 i;
+	u8 i, k;
 
 	if (lst == NULL) {
 		return FALSE;
 	}
-	for (i = 0; i < n; i++) {
-		if (lst[i] == cluster) {
-			return TRUE;
+	for (k = 0; k < cnt; k++) {
+		u16 cluster = zbi_get16(req + 2 * k);
+
+		for (i = 0; i < n; i++) {
+			if (lst[i] == cluster) {
+				return TRUE;
+			}
 		}
 	}
 	return FALSE;
@@ -200,76 +212,44 @@ static void addrReqProcess(zb_buf_t *b)
 	aps_data_ind_t *ind = (aps_data_ind_t *)b->buf;
 	const u8 *a = ind->asdu;
 	bool isNwk = ind->cluster_id == NWK_ADDR_REQ_CLID;
-	bool bcast = isBroadcastReq(ind);
-	addrExt_t reqIeee;
+	/* The device asked about. */
 	addrExt_t devIeee;
-	addrExt_t pairIeee;
-	u16 reqNwk = 0;
-	u16 devNwk = 0;
-	u16 pairNwk;
+	u16 devNwk = ZBI_ADDR_NONE;
 	u8 type, start, status, n;
 	bool found;
 	u8 pdu[ZDP_RSP_MAX];
 
-	memset(reqIeee, 0, sizeof reqIeee);
-	memset(devIeee, 0, sizeof devIeee);
 	if (isNwk) {
-		memcpy(reqIeee, a + 1, sizeof(addrExt_t));
+		memcpy(devIeee, a + 1, sizeof(addrExt_t));
 		type = a[9];
 		start = a[10];
-		found = findByExt(reqIeee, &devNwk);
-		memcpy(devIeee, reqIeee, sizeof(addrExt_t));
+		found = findByExt(devIeee, &devNwk);
 	} else {
-		reqNwk = zbi_get16(a + 1);
+		devNwk = zbi_get16(a + 1);
 		type = a[3];
 		start = a[4];
-		found = findByShort(reqNwk, devIeee);
-		devNwk = reqNwk;
+		memset(devIeee, 0xff, sizeof devIeee);
+		found = findByShort(devNwk, devIeee);
 	}
 
-	if (!found) {
-		status = ZDO_DEVICE_NOT_FOUND;
-	} else if (type > 1) {
-		status = ZDO_INVALID_REQUEST;
-	} else {
-		status = ZDO_SUCCESS;
-	}
+	status = !found ? ZDO_DEVICE_NOT_FOUND : type > 1 ? ZDO_INVALID_REQUEST : ZDO_SUCCESS;
 	/* Only SUCCESS is answered to a broadcast request. */
-	if (bcast && status != ZDO_SUCCESS) {
+	if (isBroadcastReq(ind) && status != ZDO_SUCCESS) {
 		return;
-	}
-
-	/* The address pair of the response (zdo.md 6.2 table). */
-	if (status == ZDO_SUCCESS) {
-		if (type == 0) {
-			memcpy(pairIeee, devIeee, sizeof(addrExt_t));
-			pairNwk = devNwk;
-		} else {
-			memcpy(pairIeee, NIB_IEEE_ADDRESS(), sizeof(addrExt_t));
-			pairNwk = ownShort();
-		}
-	} else if (status == ZDO_DEVICE_NOT_FOUND) {
-		if (isNwk) {
-			memcpy(pairIeee, reqIeee, sizeof(addrExt_t));
-			pairNwk = ZBI_ADDR_NONE;
-		} else {
-			memset(pairIeee, 0xff, sizeof(addrExt_t));
-			pairNwk = reqNwk;
-		}
-	} else {
-		if (isNwk) {
-			memcpy(pairIeee, reqIeee, sizeof(addrExt_t));
-			pairNwk = devNwk;
-		} else {
-			memcpy(pairIeee, NIB_IEEE_ADDRESS(), sizeof(addrExt_t));
-			pairNwk = ownShort();
-		}
 	}
 
 	pdu[0] = a[0];
 	pdu[1] = status;
-	memcpy(pdu + 2, pairIeee, sizeof(addrExt_t));
-	(void)zbi_put16(pdu + 10, pairNwk);
+	/* The address pair (zdo.md 6.2 table): this device's own for the extended
+	 * response and for a bad IEEE_addr_req, else that of the device asked
+	 * about. */
+	if (found && (type == 1 || (type > 1 && !isNwk))) {
+		memcpy(pdu + 2, NIB_IEEE_ADDRESS(), sizeof(addrExt_t));
+		(void)zbi_put16(pdu + 10, ownShort());
+	} else {
+		memcpy(pdu + 2, devIeee, sizeof(addrExt_t));
+		(void)zbi_put16(pdu + 10, devNwk);
+	}
 	n = 12;
 
 #if ZB_ROUTER_ROLE
@@ -309,33 +289,25 @@ static int addrReqRun(void *arg)
 	return -1;
 }
 
-void zdo_nwkAddrIndicate(void *buf)
+static void addrReqPost(zb_buf_t *b, u8 minLen)
 {
-	zb_buf_t *b = (zb_buf_t *)buf;
 	aps_data_ind_t *ind = (aps_data_ind_t *)b->buf;
 
-	if (ind->asduLength < ZDP_NWK_REQ_LEN || ind->asdu == NULL) {
-		(void)zb_buf_free(b);
-		return;
-	}
 	/* A lost timer only means no answer; the requester asks again. */
-	if (ev_timer_taskPost(addrReqRun, b, ZDP_ADDR_WAIT_MS) == NULL) {
+	if (ind->asduLength < minLen || ind->asdu == NULL ||
+	    ev_timer_taskPost(addrReqRun, b, ZDP_ADDR_WAIT_MS) == NULL) {
 		(void)zb_buf_free(b);
 	}
 }
 
+void zdo_nwkAddrIndicate(void *buf)
+{
+	addrReqPost((zb_buf_t *)buf, ZDP_NWK_REQ_LEN);
+}
+
 void zdo_ieeeAddrIndicate(void *buf)
 {
-	zb_buf_t *b = (zb_buf_t *)buf;
-	aps_data_ind_t *ind = (aps_data_ind_t *)b->buf;
-
-	if (ind->asduLength < ZDP_IEEE_REQ_LEN || ind->asdu == NULL) {
-		(void)zb_buf_free(b);
-		return;
-	}
-	if (ev_timer_taskPost(addrReqRun, b, ZDP_ADDR_WAIT_MS) == NULL) {
-		(void)zb_buf_free(b);
-	}
+	addrReqPost((zb_buf_t *)buf, ZDP_IEEE_REQ_LEN);
 }
 
 /* ---- Node_Desc, Power_Desc, Simple_Desc (zdo.md 6.3) --------------------- */
@@ -409,12 +381,8 @@ void zdo_descriptorsIndicate(void *buf)
 		(void)zb_buf_free(b);
 		return;
 	}
-	if (ind->cluster_id == SIMPLE_DESC_REQ_CLID) {
-		if (ind->asduLength < ZDP_SIMPLE_REQ_LEN) {
-			(void)zb_buf_free(b);
-			return;
-		}
-	} else if (ind->asduLength < ZDP_DESC_REQ_LEN) {
+	if (ind->asduLength <
+	    (ind->cluster_id == SIMPLE_DESC_REQ_CLID ? ZDP_SIMPLE_REQ_LEN : ZDP_DESC_REQ_LEN)) {
 		(void)zb_buf_free(b);
 		return;
 	}
@@ -422,17 +390,11 @@ void zdo_descriptorsIndicate(void *buf)
 	addr = zbi_get16(a + 1);
 	pdu[0] = a[0];
 	if (addr != ownShort()) {
-		pdu[1] = mismatchStatus(addr, TRUE);
-		(void)zbi_put16(pdu + 2, addr);
+		status = mismatchStatus(addr, TRUE);
 		if (ind->cluster_id == SIMPLE_DESC_REQ_CLID) {
 			pdu[n++] = 0; /* length 0 on any error */
 		}
-		rspSend(ind, pdu, n);
-		(void)zb_buf_free(b);
-		return;
-	}
-
-	if (ind->cluster_id == NODE_DESC_REQ_CLID) {
+	} else if (ind->cluster_id == NODE_DESC_REQ_CLID) {
 		node_descriptor_t nd;
 
 		af_nodeDescriptorCopy(&nd);
@@ -471,8 +433,7 @@ void zdo_descriptorsIndicate(void *buf)
 	}
 	pdu[1] = status;
 	(void)zbi_put16(pdu + 2, addr);
-	rspSend(ind, pdu, n);
-	(void)zb_buf_free(b);
+	rspDone(b, pdu, n);
 }
 
 /* ---- Active_EP_req (zdo.md 6.4) ------------------------------------------ */
@@ -484,9 +445,7 @@ void zdo_activeEpIndicate(void *buf)
 	const u8 *a = ind->asdu;
 	u16 addr;
 	u8 pdu[ZDP_RSP_MAX];
-	u8 list[ZDP_ACTIVE_EP_MAX];
 	u8 cnt = 0;
-	u8 n = 4;
 
 	if (isBroadcastReq(ind) || a == NULL || ind->asduLength < ZDP_DESC_REQ_LEN) {
 		(void)zb_buf_free(b);
@@ -496,16 +455,13 @@ void zdo_activeEpIndicate(void *buf)
 	pdu[0] = a[0];
 	if (addr == ownShort()) {
 		pdu[1] = ZDO_SUCCESS;
-		cnt = appEndpoints(list, ZDP_ACTIVE_EP_MAX);
+		cnt = appEndpoints(pdu + 5, ZDP_ACTIVE_EP_MAX);
 	} else {
 		pdu[1] = mismatchStatus(addr, FALSE);
 	}
 	(void)zbi_put16(pdu + 2, addr);
-	pdu[n++] = cnt;
-	memcpy(pdu + n, list, cnt);
-	n = (u8)(n + cnt);
-	rspSend(ind, pdu, n);
-	(void)zb_buf_free(b);
+	pdu[4] = cnt;
+	rspDone(b, pdu, (u8)(5 + cnt));
 }
 
 /* ---- Match_Desc_req (zdo.md 6.5) ----------------------------------------- */
@@ -518,10 +474,7 @@ void zdo_matchDescriptorIndicate(void *buf)
 	bool bcast = isBroadcastReq(ind);
 	u16 addr, profile;
 	u8 nIn, nOut;
-	u16 reqIn[ZDP_MATCH_MAX];
-	u16 reqOut[ZDP_MATCH_MAX];
-	u8 i, ep, cnt = 0;
-	u8 eps[ZDP_ACTIVE_EP_MAX];
+	u8 ep, cnt = 0;
 	u8 pdu[ZDP_RSP_MAX];
 	u8 n;
 	u8 status;
@@ -541,13 +494,6 @@ void zdo_matchDescriptorIndicate(void *buf)
 		(void)zb_buf_free(b);
 		return;
 	}
-	for (i = 0; i < nIn; i++) {
-		reqIn[i] = zbi_get16(a + 6 + 2 * i);
-	}
-	for (i = 0; i < nOut; i++) {
-		reqOut[i] = zbi_get16(a + 7 + 2 * nIn + 2 * i);
-	}
-
 	addr = zbi_get16(a + 1);
 	profile = zbi_get16(a + 3);
 	pdu[0] = a[0];
@@ -569,28 +515,21 @@ void zdo_matchDescriptorIndicate(void *buf)
 		pdu[1] = status;
 		(void)zbi_put16(pdu + 2, addr);
 		pdu[4] = 0;
-		rspSend(ind, pdu, 5);
-		(void)zb_buf_free(b);
+		rspDone(b, pdu, 5);
 		return;
 	}
 
 	for (ep = 1; ep <= ZDP_EP_MAX && cnt < ZDP_ACTIVE_EP_MAX; ep++) {
 		const af_simple_descriptor_t *sd = af_simpleDescGet(ep);
-		bool hit = FALSE;
 
 		if (sd == NULL ||
 		    (profile != WILDCARD_PROFILE_ID && sd->app_profile_id != profile)) {
 			continue;
 		}
-		for (i = 0; i < nIn && !hit; i++) {
-			hit = listHas(sd->app_in_cluster_lst, sd->app_in_cluster_count, reqIn[i]);
-		}
-		for (i = 0; i < nOut && !hit; i++) {
-			hit = listHas(sd->app_out_cluster_lst, sd->app_out_cluster_count,
-				      reqOut[i]);
-		}
-		if (hit) {
-			eps[cnt++] = ep;
+		if (listMatch(sd->app_in_cluster_lst, sd->app_in_cluster_count, a + 6, nIn) ||
+		    listMatch(sd->app_out_cluster_lst, sd->app_out_cluster_count, a + 7 + 2 * nIn,
+			      nOut)) {
+			pdu[5 + cnt++] = ep;
 		}
 	}
 
@@ -601,10 +540,8 @@ void zdo_matchDescriptorIndicate(void *buf)
 	pdu[1] = ZDO_SUCCESS;
 	(void)zbi_put16(pdu + 2, ownShort());
 	pdu[4] = cnt;
-	memcpy(pdu + 5, eps, cnt);
 	n = (u8)(5 + cnt);
-	rspSend(ind, pdu, n);
-	(void)zb_buf_free(b);
+	rspDone(b, pdu, n);
 }
 
 /* ---- System_Server_Discovery_req (zdo.md 6.6) ---------------------------- */
@@ -644,10 +581,9 @@ void zdo_bindOrUnbindIndicate(void *buf)
 	bool unbind = ind->cluster_id == UNBIND_REQ_CLID;
 	u8 srcEp, mode, dstEp = 0;
 	u16 group = 0;
-	u8 status = ZDO_SUCCESS;
+	u8 status;
 	u8 pdu[2];
-	aps_me_bind_req_t req;
-	aps_status_t st;
+	zdo_bind_req_t req;
 
 	if (isBroadcastReq(ind) || a == NULL || ind->asduLength < ZDP_BIND_FIXED_LEN) {
 		(void)zb_buf_free(b);
@@ -671,52 +607,24 @@ void zdo_bindOrUnbindIndicate(void *buf)
 
 	if (!isOwnIeee(a + 1)) {
 		status = ZDO_NOT_SUPPORTED;
-	} else if (srcEp == 0 || srcEp == 0xff) {
-		status = ZDO_INVALID_EP;
-	} else if (mode == LONG_EXADDR_DSTENDPOINT && dstEp == 0) {
-		status = ZDO_INVALID_EP;
-	} else if (mode != LONG_EXADDR_DSTENDPOINT && mode != SHORT_GROUPADDR_NODSTENDPOINT) {
-		status = ZDO_INVALID_EP;
-	}
-
-	if (status == ZDO_SUCCESS) {
+	} else {
 		memset(&req, 0, sizeof req);
-		memcpy(req.ext_src_addr, NIB_IEEE_ADDRESS(), sizeof(addrExt_t));
-		req.src_ep = srcEp;
+		req.src_endpoint = srcEp;
 		req.cid16_l = a[10];
 		req.cid16_h = a[11];
 		req.dst_addr_mode = mode;
 		if (mode == LONG_EXADDR_DSTENDPOINT) {
 			memcpy(req.dst_ext_addr, a + 13, sizeof(addrExt_t));
-			req.dst_ep = dstEp;
+			req.dst_endpoint = dstEp;
 		} else {
 			req.dst_group_addr = group;
 		}
-		if (unbind) {
-			st = aps_me_unbind_req(&req);
-			if (st == APS_STATUS_SUCCESS) {
-				status = ZDO_SUCCESS;
-			} else if (st == APS_STATUS_INVALID_BINDING) {
-				status = ZDO_NO_ENTRY;
-			} else {
-				status = ZDO_NOT_SUPPORTED;
-			}
-		} else {
-			st = aps_me_bind_req(&req);
-			if (st == APS_STATUS_SUCCESS) {
-				status = ZDO_SUCCESS;
-			} else if (st == APS_STATUS_TABLE_FULL) {
-				status = ZDO_TABLE_FULL;
-			} else {
-				status = ZDO_NOT_SUPPORTED;
-			}
-		}
+		status = localBindUnbind(!unbind, &req);
 	}
 
 	pdu[0] = a[0];
 	pdu[1] = status;
-	rspSend(ind, pdu, 2);
-	(void)zb_buf_free(b);
+	rspDone(b, pdu, 2);
 }
 
 /* ---- End_Device_Bind_req (zdo.md 6.8) ------------------------------------ */
@@ -775,9 +683,7 @@ static int edbTimeout(void *arg);
 
 static void edbDisarm(void)
 {
-	if (ev_timer_exist(&edbTimer)) {
-		ev_unon_timer(&edbTimer);
-	}
+	ev_unon_timer(&edbTimer);
 }
 
 static void edbFinish(void)

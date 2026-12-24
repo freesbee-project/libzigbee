@@ -19,6 +19,11 @@
 #include "gp_base.h"
 #include "gp_sec.h"
 
+/* The library defines these, so it aligns them (zbi.h). */
+extern gp_data_ind_entry_t g_gpDataIndSecReqTab[] _attribute_aligned_(4);
+extern gp_data_req_pending_t gpTxQueue _attribute_aligned_(4);
+extern gp_base_t g_gpBaseCtx _attribute_aligned_(4);
+
 #if ZB_ROUTER_ROLE
 
 /* Octets at the start of a buffer that a primitive may occupy. */
@@ -248,22 +253,28 @@ void cGp_dataCnf(void *arg)
 
 /* ---- dedicated stub: confirms (gp.md 3) ----------------------------------- */
 
+static void gpConfirm(u8 status, u8 handle)
+{
+	gp_data_cnf_t c;
+
+	if (gpCb != NULL && gpCb->gpDataCnfCb != NULL) {
+		c.status = status;
+		c.gpepHandle = handle;
+		gpCb->gpDataCnfCb(&c);
+	}
+}
+
 void cGpDataCnfHandler(void *arg)
 {
 	zb_buf_t *buf = (zb_buf_t *)arg;
 	cgp_data_cnf_t r;
-	gp_data_cnf_t c;
 
 	memcpy(&r, buf->buf, sizeof r);
 	zb_buf_free(buf);
 	if (r.gpMpduHandle == GP_HANDLE_CHANNEL_CONFIGURATION) {
 		gpTransmitChannelTimeoutStop();
 	}
-	if (gpCb != NULL && gpCb->gpDataCnfCb != NULL) {
-		c.status = GP_DATA_CNF_STATUS_GPDF_SENDING_FINALIZED;
-		c.gpepHandle = r.gpMpduHandle;
-		gpCb->gpDataCnfCb(&c);
-	}
+	gpConfirm(GP_DATA_CNF_STATUS_GPDF_SENDING_FINALIZED, r.gpMpduHandle);
 }
 
 /* ---- dedicated stub: tables (gp.md 4) ------------------------------------- */
@@ -715,7 +726,7 @@ void gpDataReq(void *arg)
 {
 	zb_buf_t *buf = (zb_buf_t *)arg;
 	gp_data_req_t req;
-	gp_data_cnf_t c;
+	u8 status, handle;
 	bool match;
 
 	memcpy(&req, buf->buf, sizeof req);
@@ -732,40 +743,31 @@ void gpDataReq(void *arg)
 		gpIdMatch(gpTxQueue.buf, req.appId, req.gpdId, req.endpoint,
 			  req.appId == GP_APP_ID_GPD && req.txOptions.txOnMatchingEndpoint);
 
-	memset(&c, 0, sizeof c);
+	/* The handle of the entry that leaves the queue, else the request's. */
+	handle = match ? gpTxQueue.gpepHandle : req.gpepHandle;
 	if (req.action) {
-		if (gpTxQueue.used && match) {
-			c.status = GP_DATA_CNF_STATUS_ENTRY_REPLACED;
-			c.gpepHandle = gpTxQueue.gpepHandle;
+		if (match) {
+			status = GP_DATA_CNF_STATUS_ENTRY_REPLACED;
 			gpTxQueueFree();
 		} else if (!gpTxQueue.used) {
-			c.status = GP_DATA_CNF_STATUS_ENTRY_ADDED;
-			c.gpepHandle = req.gpepHandle;
+			status = GP_DATA_CNF_STATUS_ENTRY_ADDED;
 		} else {
-			c.status = GP_DATA_CNF_STATUS_TX_QUEUE_FULL;
-			c.gpepHandle = req.gpepHandle;
+			status = GP_DATA_CNF_STATUS_TX_QUEUE_FULL;
 			zb_buf_free(buf);
-			if (gpCb != NULL && gpCb->gpDataCnfCb != NULL) {
-				gpCb->gpDataCnfCb(&c);
-			}
+			gpConfirm(status, handle);
 			return;
 		}
 		gpTxQueue.buf = (gp_data_req_t *)buf->buf;
 		gpTxQueue.gpepHandle = req.gpepHandle;
 		gpTxQueue.used = 1;
 	} else {
-		c.status = GP_DATA_CNF_STATUS_ENTRY_REMOVED;
-		if (gpTxQueue.used && match) {
-			c.gpepHandle = gpTxQueue.gpepHandle;
+		status = GP_DATA_CNF_STATUS_ENTRY_REMOVED;
+		if (match) {
 			gpTxQueueFree();
-		} else {
-			c.gpepHandle = req.gpepHandle;
 		}
 		zb_buf_free(buf);
 	}
-	if (gpCb != NULL && gpCb->gpDataCnfCb != NULL) {
-		gpCb->gpDataCnfCb(&c);
-	}
+	gpConfirm(status, handle);
 }
 
 /* Convenience for the GPEP: copies the request and its payload into a new

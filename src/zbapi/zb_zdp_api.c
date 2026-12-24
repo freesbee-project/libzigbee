@@ -197,7 +197,7 @@ zdo_status_t zb_zdoSystemServerDiscoveryReq(u16 serverMask, u8 *seqNo, zdo_callb
 /* ---- binding (zdo.md 6.7, 6.8) ----------------------------------------- */
 
 /* Binding of this device's own table: the ZDP status of zdo.md 6.7. */
-static zdo_status_t localBindUnbind(bool isBinding, const zdo_bind_req_t *pReq)
+zdo_status_t localBindUnbind(bool isBinding, const zdo_bind_req_t *pReq)
 {
 	aps_me_bind_req_t req;
 	aps_status_t st;
@@ -425,9 +425,7 @@ static int ownChannelCb(void *arg)
 static void ownChannelLater(u32 mask)
 {
 	ownChannelMask = mask;
-	if (ev_timer_exist(&ownChannelEvt)) {
-		ev_unon_timer(&ownChannelEvt);
-	}
+	ev_unon_timer(&ownChannelEvt);
 	ownChannelEvt.cb = ownChannelCb;
 	ownChannelEvt.data = NULL;
 	ev_on_timer(&ownChannelEvt, ZBAPI_OWN_CHANNEL_MS);

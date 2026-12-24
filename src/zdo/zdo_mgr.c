@@ -48,16 +48,9 @@ static u8 inFlight;       /* INFL_* */
 static bool procRejoined; /* the start is a rejoin or direct join */
 static bool tcRejoin;     /* a Trust Center rejoin runs */
 
-static ev_timer_event_t keyTmr; /* network key wait */ /* first ED poll after a join */
-static ev_timer_event_t discTmr;                       /* spacing of discovery scans, retries */
-static ev_timer_event_t rbTmr;                         /* rejoin with back off schedule */
-
-/* Timer whose callback is running, and the period it was started again with
- * from there (0: none). The list is not touched for that timer: what the
- * callback returns decides, and a negative value would remove a timer that was
- * started again. */
-static ev_timer_event_t *firing;
-static u32 firingNext;
+/* The one manager timer: procedures exclude each other. A callback stops it
+ * first and returns 0: whether it runs again is then up to tmStart(). */
+static ev_timer_event_t mgrTmr;
 
 static struct {
 	bool active;
@@ -111,42 +104,17 @@ static const u8 *rejoinExtPan(void)
 	return NULL;
 }
 
-static void tmStart(ev_timer_event_t *t, ev_timer_callback_t cb, u32 ms)
+static void tmStop(void)
 {
-	t->cb = cb;
-	t->data = NULL;
-	if (t == firing) {
-		firingNext = ms != 0 ? ms : 1;
-		return;
-	}
-	if (ev_timer_exist(t)) {
-		ev_unon_timer(t);
-	}
-	ev_on_timer(t, ms);
+	ev_unon_timer(&mgrTmr);
 }
 
-static void tmStop(ev_timer_event_t *t)
+static void tmStart(ev_timer_callback_t cb, u32 ms)
 {
-	if (t == firing) {
-		firingNext = 0;
-	} else if (ev_timer_exist(t)) {
-		ev_unon_timer(t);
-	}
-}
-
-static void tmEnter(ev_timer_event_t *t)
-{
-	firing = t;
-	firingNext = 0;
-}
-
-/* The return value of the callback. */
-static int tmLeave(void)
-{
-	int r = firingNext != 0 ? (int)firingNext : -1;
-
-	firing = NULL;
-	return r;
+	tmStop();
+	mgrTmr.cb = cb;
+	mgrTmr.data = NULL;
+	ev_on_timer(&mgrTmr, ms);
 }
 
 /* Hand an NLME request to NWK. The buffer stays the caller's on FALSE. */
@@ -171,13 +139,13 @@ static void startDone(u8 status);
 static int keyCb(void *data)
 {
 	(void)data;
-	tmEnter(&keyTmr);
+	tmStop();
 	if (proc == PROC_KEYWAIT) {
 		tl_zbNwkAddrMapInit();
 		tl_zbNeighborTableInit();
 		startDone(ZDO_NOT_AUTHORIZED);
 	}
-	return tmLeave();
+	return 0;
 }
 
 /* The result of a start procedure (zdo.md 4.8). Ends the procedure: exactly
@@ -188,8 +156,7 @@ static void startDone(u8 status)
 	bool factoryNew = is_device_factory_new() != 0;
 	bool rejoined = procRejoined;
 
-	tmStop(&keyTmr);
-	tmStop(&rbTmr);
+	tmStop();
 	/* A failed Trust Center rejoin leaves the device as it was, so that a
 	 * later secured rejoin does not wait for a key. */
 	if (tcRejoin && status != ZDO_SUCCESS) {
@@ -255,7 +222,7 @@ static void authOrDone(void)
 {
 	if (!aps_ib.aps_authenticated && ss_ib.securityLevel != 0) {
 		proc = PROC_KEYWAIT;
-		tmStart(&keyTmr, keyCb, TRANSPORT_NETWORK_KEY_WAIT_TIME);
+		tmStart(keyCb, TRANSPORT_NETWORK_KEY_WAIT_TIME);
 		return;
 	}
 	startDone(ZDO_SUCCESS);
@@ -294,14 +261,9 @@ static void joinOk(bool assoc, bool direct)
 
 static bool joinPost(u8 method, u32 chans, u8 dur, const u8 *extPan, bool secure)
 {
-	zb_buf_t *buf;
 	nlme_join_req_t req;
 
 	if (extPan == NULL) {
-		return FALSE;
-	}
-	buf = zb_buf_allocate();
-	if (buf == NULL) {
 		return FALSE;
 	}
 	memset(&req, 0, sizeof req);
@@ -312,14 +274,11 @@ static bool joinPost(u8 method, u32 chans, u8 dur, const u8 *extPan, bool secure
 	*(u8 *)&g_zbNIB.capabilityInfo = af_nodeMacCapabilityGet();
 	req.capabilityInfo = g_zbNIB.capabilityInfo;
 	req.securityEnabled = secure;
-	memcpy(buf->buf, &req, sizeof req);
-	inFlight |= INFL_JOIN;
-	if (nwkPost(buf, NWK_NLME_JOIN_REQ)) {
-		return TRUE;
+	if (zbi_nwkRequest(NWK_NLME_JOIN_REQ, &req, sizeof req) != ZDO_SUCCESS) {
+		return FALSE;
 	}
-	inFlight &= ~INFL_JOIN;
-	zb_buf_free(buf);
-	return FALSE;
+	inFlight |= INFL_JOIN;
+	return TRUE;
 }
 
 /* ---- discovery ---------------------------------------------------------- */
@@ -329,22 +288,15 @@ static int discTimerCb(void *data);
 /* Start the next scan. FALSE: no buffer or refused; retry later. */
 static bool discTry(void)
 {
-	zb_buf_t *buf = zb_buf_allocate();
 	nlme_nwkDisc_req_t req;
 
-	if (buf == NULL) {
-		return FALSE;
-	}
 	memset(&req, 0, sizeof req);
 	req.scanChannels = disc.chans;
 	req.scanDuration = disc.dur;
-	memcpy(buf->buf, &req, sizeof req);
-	inFlight |= INFL_DISC;
-	if (!nwkPost(buf, NWK_NLME_NWK_DISCOVERY_REQ)) {
-		inFlight &= ~INFL_DISC;
-		zb_buf_free(buf);
+	if (zbi_nwkRequest(NWK_NLME_NWK_DISCOVERY_REQ, &req, sizeof req) != ZDO_SUCCESS) {
 		return FALSE;
 	}
+	inFlight |= INFL_DISC;
 	disc.left--;
 	return TRUE;
 }
@@ -363,11 +315,11 @@ static void discFinish(void)
 static int discTimerCb(void *data)
 {
 	(void)data;
-	tmEnter(&discTmr);
+	tmStop();
 	if (disc.active && !discTry()) {
-		tmStart(&discTmr, discTimerCb, MGR_RETRY_MS);
+		tmStart(discTimerCb, MGR_RETRY_MS);
 	}
-	return tmLeave();
+	return 0;
 }
 
 void zdo_nlmeDiscoveryCnf(void *buf)
@@ -378,7 +330,7 @@ void zdo_nlmeDiscoveryCnf(void *buf)
 		return; /* stopped: the scan result is not wanted */
 	}
 	if (disc.left > 0) {
-		tmStart(&discTmr, discTimerCb, disc.spacing);
+		tmStart(discTimerCb, disc.spacing);
 		return;
 	}
 	discFinish();
@@ -419,7 +371,9 @@ zdo_status_t zdo_nwkDiscoveryStart(nlme_nwkDisc_req_t *pReq, nwkDiscoveryUserCb_
  * ends without notification. */
 void zdo_nwkDiscoveryStop(void)
 {
-	tmStop(&discTmr);
+	if (disc.active) {
+		tmStop();
+	}
 	disc.active = FALSE;
 	disc.cb = NULL;
 }
@@ -468,23 +422,16 @@ static void concentratorDiscover(zb_buf_t *buf)
 /* NLME-START-ROUTER request for the router function (R C). */
 static bool routerPost(void)
 {
-	zb_buf_t *buf = zb_buf_allocate();
 	nlme_startRouter_req_t req;
 
-	if (buf == NULL) {
-		return FALSE;
-	}
 	memset(&req, 0, sizeof req);
 	req.beaconOrder = MGR_ORDER_NON_BEACON;
 	req.superframeOrder = MGR_ORDER_NON_BEACON;
-	memcpy(buf->buf, &req, sizeof req);
-	inFlight |= INFL_ROUTER;
-	if (nwkPost(buf, NWK_NLME_START_ROUTER_REQ)) {
-		return TRUE;
+	if (zbi_nwkRequest(NWK_NLME_START_ROUTER_REQ, &req, sizeof req) != ZDO_SUCCESS) {
+		return FALSE;
 	}
-	inFlight &= ~INFL_ROUTER;
-	zb_buf_free(buf);
-	return FALSE;
+	inFlight |= INFL_ROUTER;
+	return TRUE;
 }
 
 void zdo_nlmeFormationCnf(void *buf)
@@ -624,41 +571,22 @@ void zdo_nlmeJoinCnf(void *buf)
 	zb_buf_free(b);
 	inFlight &= ~INFL_JOIN;
 
-	switch (proc) {
-	case PROC_ASSOC:
-		if (cnf.status == ZDO_SUCCESS) {
-			joinOk(TRUE, FALSE);
-		} else {
+	if (proc != PROC_ASSOC && proc != PROC_REJOIN && proc != PROC_DIRECT &&
+	    proc != PROC_BACKOFF) {
+		return; /* stopped or aborted: nothing waits for it */
+	}
+	if (cnf.status == ZDO_SUCCESS) {
+		if (proc == PROC_BACKOFF) {
+			tmStop();
+		}
+		joinOk(proc == PROC_ASSOC, proc == PROC_DIRECT);
+	} else if (proc == PROC_BACKOFF) {
+		rb.lastStatus = cnf.status;
+		if (rb.endPending) {
 			startDone(cnf.status);
 		}
-		break;
-	case PROC_REJOIN:
-		if (cnf.status == ZDO_SUCCESS) {
-			joinOk(FALSE, FALSE);
-		} else {
-			startDone(cnf.status);
-		}
-		break;
-	case PROC_DIRECT:
-		if (cnf.status == ZDO_SUCCESS) {
-			joinOk(FALSE, TRUE);
-		} else {
-			startDone(ZDO_NETWORK_LOST);
-		}
-		break;
-	case PROC_BACKOFF:
-		if (cnf.status == ZDO_SUCCESS) {
-			tmStop(&rbTmr);
-			joinOk(FALSE, FALSE);
-		} else {
-			rb.lastStatus = cnf.status;
-			if (rb.endPending) {
-				startDone(cnf.status);
-			}
-		}
-		break;
-	default:
-		break; /* stopped or aborted: nothing waits for it */
+	} else {
+		startDone(proc == PROC_DIRECT ? ZDO_NETWORK_LOST : cnf.status);
 	}
 }
 
@@ -685,15 +613,17 @@ zdo_status_t zdo_nwkRejoinStart(u32 scanChannels, u8 scanDuration)
 {
 	u32 chans = scanChannels & ZB_TRANSCEIVER_ALL_CHANNELS_MASK;
 	bool wasJoined = g_zbNwkCtx.joined;
+	const u8 *extPan;
 
 	if (busy() || chans == 0 || scanDuration > MGR_MAX_SCAN_DURATION) {
 		return ZDO_INVALID_REQUEST;
 	}
-	if (rejoinExtPan() == NULL) {
+	extPan = rejoinExtPan();
+	if (extPan == NULL) {
 		return ZDO_INVALID_REQUEST;
 	}
 	g_zbNwkCtx.joined = 0;
-	if (!joinPost(NLME_REJOIN_METHOD_REJOIN, chans, scanDuration, rejoinExtPan(),
+	if (!joinPost(NLME_REJOIN_METHOD_REJOIN, chans, scanDuration, extPan,
 		      !aps_ib.aps_use_insecure_join)) {
 		g_zbNwkCtx.joined = wasJoined;
 		return ZDO_INSUFFICIENT_SPACE;
@@ -707,15 +637,17 @@ zdo_status_t zdo_nwkDirectJoinStart(u32 scanChannels, u8 scanDuration)
 {
 	u32 chans = scanChannels & ZB_TRANSCEIVER_ALL_CHANNELS_MASK;
 	bool wasJoined = g_zbNwkCtx.joined;
+	const u8 *extPan;
 
 	if (busy() || chans == 0 || scanDuration > MGR_MAX_SCAN_DURATION) {
 		return ZDO_INVALID_REQUEST;
 	}
-	if (rejoinExtPan() == NULL) {
+	extPan = rejoinExtPan();
+	if (extPan == NULL) {
 		return ZDO_INVALID_REQUEST;
 	}
 	g_zbNwkCtx.joined = 0;
-	if (!joinPost(NLME_REJOIN_METHOD_DIRECT, chans, scanDuration, rejoinExtPan(),
+	if (!joinPost(NLME_REJOIN_METHOD_DIRECT, chans, scanDuration, extPan,
 		      !aps_ib.aps_use_insecure_join)) {
 		g_zbNwkCtx.joined = wasJoined;
 		return ZDO_INSUFFICIENT_SPACE;
@@ -753,7 +685,7 @@ static void rbAttempt(void)
 	}
 	rb.fastLeft--;
 	if (rb.fastLeft > 0) {
-		tmStart(&rbTmr, rbAttemptCb, (u32)rb.period * 1000u);
+		tmStart(rbAttemptCb, (u32)rb.period * 1000u);
 		return;
 	}
 	if (rb.period == 0) {
@@ -761,7 +693,7 @@ static void rbAttempt(void)
 		rbPhaseEnd();
 		return;
 	}
-	tmStart(&rbTmr, rbPhaseCb, (u32)rb.period * 1000u);
+	tmStart(rbPhaseCb, (u32)rb.period * 1000u);
 }
 
 /* End of a fast phase: the backoff wait or the end of the procedure. */
@@ -786,7 +718,7 @@ static void rbPhaseEnd(void)
 	} else if (rb.n < 0xffffu) {
 		rb.n++;
 	}
-	tmStart(&rbTmr, rbBackoffCb, wait * 1000u);
+	tmStart(rbBackoffCb, wait * 1000u);
 }
 
 static void rbFastStart(void)
@@ -804,25 +736,25 @@ static void rbFastStart(void)
 static int rbAttemptCb(void *data)
 {
 	(void)data;
-	tmEnter(&rbTmr);
+	tmStop();
 	rbAttempt();
-	return tmLeave();
+	return 0;
 }
 
 static int rbPhaseCb(void *data)
 {
 	(void)data;
-	tmEnter(&rbTmr);
+	tmStop();
 	rbPhaseEnd();
-	return tmLeave();
+	return 0;
 }
 
 static int rbBackoffCb(void *data)
 {
 	(void)data;
-	tmEnter(&rbTmr);
+	tmStop();
 	rbFastStart();
-	return tmLeave();
+	return 0;
 }
 
 zdo_status_t zdo_nwkRejoinWithBackOff(u32 scanChannels, u8 scanDuration)
@@ -851,7 +783,7 @@ zdo_status_t zdo_nwkRejoinWithBackOff(u32 scanChannels, u8 scanDuration)
 	if (jitter == 0) {
 		rbFastStart();
 	} else {
-		tmStart(&rbTmr, rbBackoffCb, jitter);
+		tmStart(rbBackoffCb, jitter);
 	}
 	return ZDO_SUCCESS;
 }
@@ -862,7 +794,7 @@ void zdo_nwkRejoinWithBackOffStop(void)
 	if (proc != PROC_BACKOFF) {
 		return;
 	}
-	tmStop(&rbTmr);
+	tmStop();
 	proc = PROC_NONE;
 	procRejoined = FALSE;
 	rb.endPending = FALSE;
@@ -873,21 +805,10 @@ void zdo_nwkRejoinWithBackOffStop(void)
 zdo_status_t zdo_nwkDirectJoinAccept(nlme_directJoin_req_t *pReq)
 {
 #if ZB_ROUTER_ROLE
-	zb_buf_t *buf;
-
 	if (pReq == NULL) {
 		return ZDO_INVALID_REQUEST;
 	}
-	buf = zb_buf_allocate();
-	if (buf == NULL) {
-		return ZDO_INSUFFICIENT_SPACE;
-	}
-	memcpy(buf->buf, pReq, sizeof *pReq);
-	if (!nwkPost(buf, NWK_NLME_DIRECT_JOIN_REQ)) {
-		zb_buf_free(buf);
-		return ZDO_INSUFFICIENT_SPACE;
-	}
-	return ZDO_SUCCESS;
+	return zbi_nwkRequest(NWK_NLME_DIRECT_JOIN_REQ, pReq, sizeof *pReq);
 #else
 	(void)pReq;
 	return ZDO_NOT_SUPPORTED;
@@ -930,9 +851,7 @@ void zdo_ssRejoinNeeded(void)
  * still confirmed to this module and released there. */
 void zdo_mgrAbort(void)
 {
-	tmStop(&keyTmr);
-	tmStop(&discTmr);
-	tmStop(&rbTmr);
+	tmStop();
 	disc.active = FALSE;
 	disc.cb = NULL;
 	proc = PROC_NONE;

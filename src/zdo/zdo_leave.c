@@ -21,11 +21,13 @@
 /* Many-to-one destination of a route discovery (nwk-routing). */
 #define ZDO_MANY_TO_ONE_ADDR 0xFFFCu
 
-static ev_timer_event_t pollEvt;  /* end device poll period */
+#if ZB_ED_ROLE
+static ev_timer_event_t pollEvt; /* end device poll period */
+static u8 parentFails;
+#endif
 static ev_timer_event_t leaveEvt; /* end of the membership after a leave */
 static bool leaveRejoin;          /* the leave being finished asks for rejoin */
 static bool leaveRetrying;        /* its rejoin has not started yet */
-static u8 parentFails;            /* consecutive parent link failures */
 
 /* The mask of the channel the device is on; 0 when it is out of range. */
 static u32 ownChannelMask(void)
@@ -101,9 +103,7 @@ void zdo_pollStart(u32 periodMs)
 		zdo_pollStop();
 		return;
 	}
-	if (ev_timer_exist(&pollEvt)) {
-		ev_unon_timer(&pollEvt);
-	}
+	ev_unon_timer(&pollEvt);
 	pollEvt.cb = pollTick;
 	pollEvt.data = NULL;
 	ev_on_timer(&pollEvt, periodMs);
@@ -114,13 +114,19 @@ void zdo_pollStart(u32 periodMs)
 
 u32 zdo_pollPeriod(void)
 {
+#if ZB_ED_ROLE
 	return ev_timer_exist(&pollEvt) ? pollEvt.period : 0;
+#else
+	return 0;
+#endif
 }
 
 void zdo_pollStop(void)
 {
 	/* Harmless when polling is not running. */
+#if ZB_ED_ROLE
 	ev_unon_timer(&pollEvt);
+#endif
 }
 
 /* ---- parent link failures (zdo.md 4.11) ---------------------------------- */
@@ -152,7 +158,9 @@ void zdo_parentFailure(void)
 
 void zdo_parentOk(void)
 {
+#if ZB_ED_ROLE
 	parentFails = 0;
+#endif
 }
 
 #if ZB_ED_ROLE
@@ -313,9 +321,7 @@ void zdo_nlmeLeaveCnf(void *buf)
 	zdo_pollStop();
 	leaveRejoin = rejoin;
 	leaveRetrying = FALSE;
-	if (ev_timer_exist(&leaveEvt)) {
-		ev_unon_timer(&leaveEvt);
-	}
+	ev_unon_timer(&leaveEvt);
 	leaveEvt.cb = leaveEnd;
 	leaveEvt.data = NULL;
 	ev_on_timer(&leaveEvt, leaveDelayMs());
@@ -377,20 +383,13 @@ void zdo_nlmeLeaveInd(void *buf)
  * address, without children and without rejoin. */
 void zdo_ssLeaveSelf(void)
 {
-	zb_buf_t *b = zb_buf_allocate();
 	nlme_leave_req_t req;
 
-	if (b == NULL) {
-		return;
-	}
 	memset(&req, 0, sizeof req);
 	memcpy(req.deviceAddr, NIB_IEEE_ADDRESS(), EXT_ADDR_LEN);
 	req.removeChildren = FALSE;
 	req.rejoin = FALSE;
-	memcpy(b->buf, &req, sizeof req);
-	if (tl_zbPrimitivePost(TL_Q_HIGH2NWK, NWK_NLME_LEAVE_REQ, b) != ZB_RET_OK) {
-		zb_buf_free(b);
-	}
+	(void)zbi_nwkRequest(NWK_NLME_LEAVE_REQ, &req, sizeof req);
 }
 
 /* Trust Center: a child of a router left (ss.md 8.8). The device is forgotten

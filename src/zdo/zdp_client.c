@@ -22,9 +22,8 @@
 
 typedef struct {
 	zdo_callback cb;
-	u32 stamp; /* order of registration, for replacing the oldest */
+	u32 stamp; /* order of registration; 0: free */
 	u8 tsn;
-	bool used;
 } _attribute_aligned_(4) zdp_cbEntry_t;
 
 static zdp_cbEntry_t zdpCbTbl[ZDP_CB_NUM];
@@ -35,23 +34,15 @@ static u8 zdpSeq;
  * first; when the table is full the oldest one is replaced without a call. */
 static void zdpCbAdd(u8 tsn, zdo_callback cb)
 {
-	zdp_cbEntry_t *slot = NULL;
+	zdp_cbEntry_t *slot = &zdpCbTbl[0];
 	u8 i;
 
-	for (i = 0; i < ZDP_CB_NUM && slot == NULL; i++) {
-		if (!zdpCbTbl[i].used) {
+	/* The first free slot, else the oldest. */
+	for (i = 1; i < ZDP_CB_NUM; i++) {
+		if (zdpCbTbl[i].stamp < slot->stamp) {
 			slot = &zdpCbTbl[i];
 		}
 	}
-	if (slot == NULL) {
-		slot = &zdpCbTbl[0];
-		for (i = 1; i < ZDP_CB_NUM; i++) {
-			if (zdpCbTbl[i].stamp < slot->stamp) {
-				slot = &zdpCbTbl[i];
-			}
-		}
-	}
-	slot->used = TRUE;
 	slot->tsn = tsn;
 	slot->cb = cb;
 	slot->stamp = ++zdpCbStamp;
@@ -62,8 +53,8 @@ static void zdpCbDrop(u8 tsn)
 	u8 i;
 
 	for (i = 0; i < ZDP_CB_NUM; i++) {
-		if (zdpCbTbl[i].used && zdpCbTbl[i].tsn == tsn) {
-			zdpCbTbl[i].used = FALSE;
+		if (zdpCbTbl[i].tsn == tsn) {
+			zdpCbTbl[i].stamp = 0;
 		}
 	}
 }
@@ -75,17 +66,23 @@ u8 zdp_seqNext(void)
 	return zdpSeq++;
 }
 
+/* A ZDP frame: endpoint 0 to endpoint 0 with an APS acknowledgement. */
+static void zdpInfoInit(epInfo_t *info, u8 mode, u16 dst)
+{
+	memset(info, 0, sizeof *info);
+	info->dstAddrMode = mode;
+	info->dstAddr.shortAddr = dst;
+	info->dstEp = ZDO_EP;
+	info->profileId = ZDO_PROFILE_ID;
+	info->txOptions = APS_TX_OPT_ACK_TX;
+}
+
 bool zdp_frameSend(u16 dst, u16 cluster, const u8 *payload, u8 len)
 {
 	epInfo_t info;
 	u8 apsCnt = 0;
 
-	memset(&info, 0, sizeof info);
-	info.dstAddr.shortAddr = dst;
-	info.dstAddrMode = APS_SHORT_DSTADDR_WITHEP;
-	info.dstEp = ZDO_EP;
-	info.profileId = ZDO_PROFILE_ID;
-	info.txOptions = APS_TX_OPT_ACK_TX;
+	zdpInfoInit(&info, APS_SHORT_DSTADDR_WITHEP, dst);
 	/* af_dataSend copies the payload; the caller keeps its memory. */
 	return af_dataSend(ZDO_EP, &info, cluster, len, (u8 *)payload, &apsCnt) == 0;
 }
@@ -111,17 +108,11 @@ void zdo_send_req(zdo_zdp_req_t *req)
 		}
 	}
 
-	memset(&info, 0, sizeof info);
+	zdpInfoInit(&info, APS_SHORT_DSTADDR_WITHEP, req->dst_nwk_addr);
 	if (req->dst_addr_mode == EXT_ADDR_MODE) {
 		info.dstAddrMode = APS_LONG_DSTADDR_WITHEP;
 		memcpy(info.dstAddr.extAddr, req->st_ext_addr, sizeof(addrExt_t));
-	} else {
-		info.dstAddrMode = APS_SHORT_DSTADDR_WITHEP;
-		info.dstAddr.shortAddr = req->dst_nwk_addr;
 	}
-	info.dstEp = ZDO_EP;
-	info.profileId = ZDO_PROFILE_ID;
-	info.txOptions = APS_TX_OPT_ACK_TX;
 
 	/* A Device_annce for another short address is sent with that address as
 	 * the NWK source (alias), sequence number 0 (zdo.md 5.1). */
@@ -177,7 +168,7 @@ void zdp_cb_process(u16 tsn, void *buf)
 	addrRsp(ind->clusterId, ind->zpdu, ind->length);
 #endif
 	for (i = 0; i < ZDP_CB_NUM; i++) {
-		if (zdpCbTbl[i].used && zdpCbTbl[i].tsn == t) {
+		if (zdpCbTbl[i].stamp != 0 && zdpCbTbl[i].tsn == t) {
 			cb = zdpCbTbl[i].cb;
 			break;
 		}

@@ -1,4 +1,4 @@
-/* SOURCES: src/zdo/zdo_mgr.c
+/* SOURCES: src/zdo/zdo_mgr.c src/zdo/zdo_post.c
  * ROLE: ed */
 /* The Trust Center rejoin asks NWK for a rejoin without network security and
  * waits for the key again (ss.md 8.1, R22 4.6.3.3). */

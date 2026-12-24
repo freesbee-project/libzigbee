@@ -28,6 +28,8 @@
 #include "ss_if.h"
 #include "aps_if.h"
 
+zdo_status_t zbi_nwkRequest(u8 primitive, const void *req, u16 len);
+zdo_status_t localBindUnbind(bool isBinding, const zdo_bind_req_t *pReq);
 u8 zdp_seqNext(void); /* the one ZDP transaction sequence number */
 /* Send a ZDP frame whose payload starts with the sequence number. */
 bool zdp_frameSend(u16 dst, u16 cluster, const u8 *payload, u8 len);

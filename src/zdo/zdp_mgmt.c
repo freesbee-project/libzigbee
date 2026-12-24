@@ -241,7 +241,7 @@ static bool announceable(const tl_zb_normal_neighbor_entry_t *e, u8 idx)
 void zdo_parentAnnounceSend(void)
 {
 #if ZB_ROUTER_ROLE
-	static u8 frame[2u + 8u * PARENT_ANNCE_MAX];
+	u8 frame[2u + 8u * PARENT_ANNCE_MAX];
 	tl_zb_normal_neighbor_entry_t *e;
 	u8 cnt, idx, n = 0, last = 0;
 	bool more = FALSE;
@@ -305,8 +305,7 @@ static int parentAnnounceDoCb(void *arg)
 	const u8 *a = ind->asdu;
 	u8 n = a[1];
 	u8 i, m = 0;
-	static u8 keep[PARENT_ANNCE_MAX][EXT_ADDR_LEN];
-	static u8 rsp[3u + 8u * PARENT_ANNCE_RSP_MAX];
+	u8 rsp[3u + 8u * PARENT_ANNCE_MAX];
 
 	for (i = 0; i < n; i++) {
 		addrExt_t ext;
@@ -318,7 +317,7 @@ static int parentAnnounceDoCb(void *arg)
 			continue;
 		}
 		if (e->keepaliveRcvd) {
-			memcpy(keep[m], ext, EXT_ADDR_LEN);
+			memcpy(rsp + 3u + 8u * m, ext, EXT_ADDR_LEN);
 			m++;
 		} else {
 			nwk_deviceForget(ext);
@@ -333,14 +332,11 @@ static int parentAnnounceDoCb(void *arg)
 		rsp[0] = a[0];
 		rsp[1] = 0x00; /* SUCCESS */
 		rsp[2] = first;
-		for (i = 0; i < first; i++) {
-			memcpy(rsp + 3u + 8u * i, keep[i], EXT_ADDR_LEN);
-		}
 		zdp_frameSend(ind->src_short_addr, PARENT_ANNCE_RSP_CLID, rsp,
 			      (u8)(3u + 8u * first));
 		if (m > first) {
 			rsp[2] = 1;
-			memcpy(rsp + 3u, keep[m - 1u], EXT_ADDR_LEN);
+			memcpy(rsp + 3u, rsp + 3u + 8u * (m - 1u), EXT_ADDR_LEN);
 			zdp_frameSend(ind->src_short_addr, PARENT_ANNCE_RSP_CLID, rsp, 11u);
 		}
 	}
@@ -432,20 +428,13 @@ static void lqiRecord(u8 *p, const tl_zb_normal_neighbor_entry_t *e)
 	p[21] = e->lqi;
 }
 
-void zdo_mgmtLqiIndicate(void *buf)
+/* The head of a Mgmt_Lqi_rsp or Mgmt_Bind_rsp for a table of total entries.
+ * Returns the number of records that go behind it. */
+static u8 pageHead(const aps_data_ind_t *ind, u8 *payload, u8 total)
 {
-	zb_buf_t *b = (zb_buf_t *)buf;
-	aps_data_ind_t *ind = (aps_data_ind_t *)b->buf;
-	u8 payload[5u + LQI_RECORD_LEN * MGMT_RECORDS_PER_FRAME];
-	u8 start, total, count, i;
+	u8 start = ind->asdu[1];
+	u8 count = 0;
 
-	if (ind->asduLength < 2u || isBroadcast(ind)) {
-		zb_buf_free(b);
-		return;
-	}
-	start = ind->asdu[1];
-	total = tl_zbNeighborTableNumGet();
-	count = 0;
 	if (start < total) {
 		count = (u8)(total - start);
 		if (count > MGMT_RECORDS_PER_FRAME) {
@@ -457,9 +446,24 @@ void zdo_mgmtLqiIndicate(void *buf)
 	payload[2] = total;
 	payload[3] = start;
 	payload[4] = count;
+	return count;
+}
+
+void zdo_mgmtLqiIndicate(void *buf)
+{
+	zb_buf_t *b = (zb_buf_t *)buf;
+	aps_data_ind_t *ind = (aps_data_ind_t *)b->buf;
+	u8 payload[5u + LQI_RECORD_LEN * MGMT_RECORDS_PER_FRAME];
+	u8 count, i;
+
+	if (ind->asduLength < 2u || isBroadcast(ind)) {
+		zb_buf_free(b);
+		return;
+	}
+	count = pageHead(ind, payload, tl_zbNeighborTableNumGet());
 	for (i = 0; i < count; i++) {
 		lqiRecord(payload + 5u + LQI_RECORD_LEN * i,
-			  tl_zbNeighborEntryGetFromIdx((u8)(start + i)));
+			  tl_zbNeighborEntryGetFromIdx((u8)(payload[3] + i)));
 	}
 	respond(ind, payload, (u8)(5u + LQI_RECORD_LEN * count));
 	zb_buf_free(b);
@@ -494,30 +498,17 @@ void zdo_mgmtBindIndicate(void *buf)
 	aps_data_ind_t *ind = (aps_data_ind_t *)b->buf;
 	const aps_binding_entry_t *tbl;
 	u8 payload[5u + 2u * 21u];
-	u8 start, total, count, i, pos;
+	u8 count, i, pos;
 
 	if (ind->asduLength < 2u || isBroadcast(ind)) {
 		zb_buf_free(b);
 		return;
 	}
-	start = ind->asdu[1];
-	total = aps_bindingTblEntryNum();
-	count = 0;
-	if (start < total) {
-		count = (u8)(total - start);
-		if (count > MGMT_RECORDS_PER_FRAME) {
-			count = MGMT_RECORDS_PER_FRAME;
-		}
-	}
+	count = pageHead(ind, payload, aps_bindingTblEntryNum());
 	tbl = aps_bindingTblEntryGet();
-	payload[0] = ind->asdu[0];
-	payload[1] = 0x00; /* SUCCESS */
-	payload[2] = total;
-	payload[3] = start;
-	payload[4] = count;
 	pos = 5;
 	for (i = 0; i < count; i++) {
-		pos += bindRecord(payload + pos, &tbl[start + i]);
+		pos += bindRecord(payload + pos, &tbl[payload[3] + i]);
 	}
 	respond(ind, payload, pos);
 	zb_buf_free(b);
@@ -598,12 +589,8 @@ void zdo_mgmtLeaveIndicate(void *buf)
 			return;
 		}
 		memset(&req, 0, sizeof req);
-		if (self) {
-			memcpy(req.deviceAddr, NIB_IEEE_ADDRESS(), EXT_ADDR_LEN);
-			req.removeChildren = FALSE;
-			req.rejoin = FALSE;
-		} else {
-			memcpy(req.deviceAddr, target, EXT_ADDR_LEN);
+		memcpy(req.deviceAddr, self ? NIB_IEEE_ADDRESS() : target, EXT_ADDR_LEN);
+		if (!self) {
 			req.removeChildren = removeChildren;
 			req.rejoin = rejoin;
 		}
@@ -630,7 +617,6 @@ void zdo_mgmtPermitJoinIndicate(void *buf)
 #if ZB_ROUTER_ROLE
 	zb_buf_t *b = (zb_buf_t *)buf;
 	aps_data_ind_t *ind = (aps_data_ind_t *)b->buf;
-	zb_buf_t *nwk;
 	nlme_permitJoining_req_t req;
 	bool refused = FALSE;
 	u8 payload[2];
@@ -647,19 +633,10 @@ void zdo_mgmtPermitJoinIndicate(void *buf)
 #if ZB_COORDINATOR_ROLE
 	refused = !SS_ALLOW_REMOTE_TC_POLICY_CHANGE;
 #endif
-	if (!refused) {
-		nwk = zb_buf_allocate();
-		if (nwk == NULL) {
-			zb_buf_free(b);
-			return;
-		}
-		memcpy(nwk->buf, &req, sizeof req);
-		if (tl_zbPrimitivePost(TL_Q_HIGH2NWK, NWK_NLME_PERMIT_JOINING_REQ, nwk) !=
-		    ZB_RET_OK) {
-			zb_buf_free(nwk);
-			zb_buf_free(b);
-			return;
-		}
+	if (!refused &&
+	    zbi_nwkRequest(NWK_NLME_PERMIT_JOINING_REQ, &req, sizeof req) != ZDO_SUCCESS) {
+		zb_buf_free(b);
+		return;
 	}
 
 	if (!isBroadcast(ind)) {
@@ -682,21 +659,12 @@ void zdo_mgmtPermitJoinIndicate(void *buf)
  * request was refused. */
 static bool nwkUpdScanStart(void)
 {
-	zb_buf_t *b = zb_buf_allocate();
 	nlme_edScan_req_t req;
 
-	if (b == NULL) {
-		return FALSE;
-	}
 	memset(&req, 0, sizeof req);
 	req.scanChannels = nwkUpd.mask & ZB_TRANSCEIVER_ALL_CHANNELS_MASK;
 	req.scanDuration = nwkUpd.duration;
-	memcpy(b->buf, &req, sizeof req);
-	if (tl_zbPrimitivePost(TL_Q_HIGH2NWK, NWK_NLME_ED_SCAN_REQ, b) != ZB_RET_OK) {
-		zb_buf_free(b);
-		return FALSE;
-	}
-	return TRUE;
+	return zbi_nwkRequest(NWK_NLME_ED_SCAN_REQ, &req, sizeof req) == ZDO_SUCCESS;
 }
 
 /* Applies a channel change of a router or coordinator (zdo.md 6.16): the MAC
@@ -716,9 +684,7 @@ static int channelApplyCb(void *arg)
 static void channelChangeLater(u8 ch, u32 ms)
 {
 	chgChannel = ch;
-	if (ev_timer_exist(&chgEvt)) {
-		ev_unon_timer(&chgEvt);
-	}
+	ev_unon_timer(&chgEvt);
 	chgEvt.cb = channelApplyCb;
 	chgEvt.data = NULL;
 	ev_on_timer(&chgEvt, ms);
@@ -737,8 +703,7 @@ void zdo_mgmtNwkUpdateIndicate(void *buf)
 	bool reply = FALSE;
 
 	if (len < MGMT_NWK_UPDATE_BASE) {
-		zb_buf_free(b);
-		return;
+		goto done;
 	}
 	mask = zbi_get32(a + 1);
 	dur = a[5];
@@ -748,8 +713,7 @@ void zdo_mgmtNwkUpdateIndicate(void *buf)
 
 		/* A broadcast scan request is dropped (zdo.md 6.16). */
 		if (len < MGMT_NWK_UPDATE_CNT_LEN || isBroadcast(ind)) {
-			zb_buf_free(b);
-			return;
+			goto done;
 		}
 		cnt = a[6];
 		reply = TRUE;
@@ -775,8 +739,7 @@ void zdo_mgmtNwkUpdateIndicate(void *buf)
 		u8 acc;
 
 		if (len < MGMT_NWK_UPDATE_CNT_LEN) {
-			zb_buf_free(b);
-			return;
+			goto done;
 		}
 		reply = !isBroadcast(ind);
 		acc = zdo_af_get_accept_nwk_update_channel();
@@ -798,14 +761,12 @@ void zdo_mgmtNwkUpdateIndicate(void *buf)
 		u16 mgr;
 
 		if (len < MGMT_NWK_UPDATE_ATTR_LEN) {
-			zb_buf_free(b);
-			return;
+			goto done;
 		}
 		mgr = zbi_get16(a + 7);
 		/* Ignored on a centralised network from a manager other than 0x0000. */
 		if (!ZB_IEEE_ADDR_IS_INVALID(ss_ib.trust_center_address) && mgr != 0) {
-			zb_buf_free(b);
-			return;
+			goto done;
 		}
 		aps_ib.aps_channel_mask = mask;
 		g_zbNIB.managerAddr = mgr;
@@ -822,6 +783,7 @@ void zdo_mgmtNwkUpdateIndicate(void *buf)
 		payload[1] = status;
 		respond(ind, payload, 2u);
 	}
+done:
 	zb_buf_free(b);
 }
 

@@ -13,20 +13,6 @@
 /* Primitive hand-over to NWK. The request is copied into a packet buffer; a
  * missing buffer or a full queue gives ZDO_INSUFFICIENT_SPACE and nothing is
  * queued. */
-static zdo_status_t nwkPost(u8 primitive, const void *req, u16 len)
-{
-	zb_buf_t *b = zb_buf_allocate();
-
-	if (b == NULL) {
-		return ZDO_INSUFFICIENT_SPACE;
-	}
-	memcpy(b->buf, req, len);
-	if (tl_zbPrimitivePost(TL_Q_HIGH2NWK, primitive, b) != ZB_RET_OK) {
-		(void)zb_buf_free(b);
-		return ZDO_INSUFFICIENT_SPACE;
-	}
-	return ZDO_SUCCESS;
-}
 
 /* ---- factory reset (zbapi.md 2.3) --------------------------------------- */
 
@@ -54,7 +40,7 @@ void zb_factoryReset(void)
 		memcpy(req.deviceAddr, NIB_IEEE_ADDRESS(), EXT_ADDR_LEN);
 		req.removeChildren = FALSE;
 		req.rejoin = FALSE;
-		if (nwkPost(NWK_NLME_LEAVE_REQ, &req, sizeof req) != ZDO_SUCCESS) {
+		if (zbi_nwkRequest(NWK_NLME_LEAVE_REQ, &req, sizeof req) != ZDO_SUCCESS) {
 			(void)tl_zbTaskPost(leaveCnfTask,
 					    (void *)(unsigned long)NWK_STATUS_INVALID_REQUEST);
 		}
@@ -217,7 +203,7 @@ u8 zb_endDeviceSyncReq(void)
 	}
 	memset(&req, 0, sizeof req);
 	req.track = FALSE;
-	return nwkPost(NWK_NLME_SYNC_REQ, &req, sizeof req);
+	return zbi_nwkRequest(NWK_NLME_SYNC_REQ, &req, sizeof req);
 #else
 	return RET_ILLEGAL_REQUEST;
 #endif
@@ -341,7 +327,7 @@ u8 zb_nlmePermitJoiningRequest(u8 permitDuration)
 
 	memset(&req, 0, sizeof req);
 	req.permitDuration = permitDuration;
-	return nwkPost(NWK_NLME_PERMIT_JOINING_REQ, &req, sizeof req);
+	return zbi_nwkRequest(NWK_NLME_PERMIT_JOINING_REQ, &req, sizeof req);
 #else
 	(void)permitDuration;
 	return RET_ILLEGAL_REQUEST;
@@ -351,7 +337,7 @@ u8 zb_nlmePermitJoiningRequest(u8 permitDuration)
 u8 zb_routeDiscReq(nlme_routeDisc_req_t *pRouteDiscReq)
 {
 #if ZB_ROUTER_ROLE
-	return nwkPost(NWK_NLME_ROUTE_DISCOVERY_REQ, pRouteDiscReq, sizeof *pRouteDiscReq);
+	return zbi_nwkRequest(NWK_NLME_ROUTE_DISCOVERY_REQ, pRouteDiscReq, sizeof *pRouteDiscReq);
 #else
 	(void)pRouteDiscReq;
 	return RET_ILLEGAL_REQUEST;
@@ -360,7 +346,7 @@ u8 zb_routeDiscReq(nlme_routeDisc_req_t *pRouteDiscReq)
 
 u8 zb_nlmeLeaveReq(nlme_leave_req_t *pLeaveReq)
 {
-	return nwkPost(NWK_NLME_LEAVE_REQ, pLeaveReq, sizeof *pLeaveReq);
+	return zbi_nwkRequest(NWK_NLME_LEAVE_REQ, pLeaveReq, sizeof *pLeaveReq);
 }
 
 bool zb_isUnderRejoinMode(void)
