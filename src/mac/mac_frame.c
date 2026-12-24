@@ -170,6 +170,12 @@ u8 mac_hdrBuild(u8 *out, const mac_hdr_t *h)
 	return (u8)(p - out);
 }
 
+/* zbi_get16 for the filter, which runs in the radio interrupt from RAM. */
+static inline u16 filterGet16(const u8 *p)
+{
+	return (u16)(p[0] | ((u16)p[1] << 8));
+}
+
 /* Receive filter, mac.md 4.1, row by row. Returns the address of the source
  * address field, or NULL. */
 _attribute_ram_code_ u8 *zb_macDataFilter(u8 *macPld, u8 len, u8 *needDrop, u8 *ackPkt)
@@ -190,7 +196,7 @@ _attribute_ram_code_ u8 *zb_macDataFilter(u8 *macPld, u8 len, u8 *needDrop, u8 *
 		goto drop;
 	}
 
-	fcf = zbi_get16(macPld);
+	fcf = filterGet16(macPld);
 	type = MAC_FCF_TYPE(fcf);
 
 	/* Acknowledgement: only the one awaited, 5 octets long. */
@@ -247,7 +253,7 @@ _attribute_ram_code_ u8 *zb_macDataFilter(u8 *macPld, u8 len, u8 *needDrop, u8 *
 	if (dstMode == ZB_ADDR_NO_ADDR) {
 #if ZB_COORDINATOR_ROLE
 		if (g_zbMacPib.panId != MAC_INVALID_PANID && srcPanField != NULL &&
-		    zbi_get16(srcPanField) == g_zbMacPib.panId) {
+		    filterGet16(srcPanField) == g_zbMacPib.panId) {
 			return srcAddrField;
 		}
 #else
@@ -258,7 +264,7 @@ _attribute_ram_code_ u8 *zb_macDataFilter(u8 *macPld, u8 len, u8 *needDrop, u8 *
 
 	/* Destination PAN: 0xFFFF or ours. */
 	{
-		u16 dstPan = zbi_get16(dstPanField);
+		u16 dstPan = filterGet16(dstPanField);
 
 		if (dstPan != MAC_BCAST_SHORT && dstPan != g_zbMacPib.panId) {
 			goto drop;
@@ -267,7 +273,7 @@ _attribute_ram_code_ u8 *zb_macDataFilter(u8 *macPld, u8 len, u8 *needDrop, u8 *
 
 	/* Destination address: 0xFFFF or ours, or our extended address. */
 	if (dstMode == ZB_ADDR_16BIT_DEV_OR_BROADCAST) {
-		u16 dst = zbi_get16(dstAddrField);
+		u16 dst = filterGet16(dstAddrField);
 
 		if (dst != MAC_BCAST_SHORT && dst != g_zbMacPib.shortAddress) {
 			goto drop;

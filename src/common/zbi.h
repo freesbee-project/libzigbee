@@ -29,28 +29,11 @@ extern zdo_attrCfg_t zdo_cfg_attributes _attribute_aligned_(4);
 #define ZBI_ADDR_UNASSIGNED 0xfffeu
 #define ZBI_IS_UNICAST(a)   ((u16)(a) < 0xfff8u)
 
-/* Little-endian access to frames; p need not be aligned. */
-static inline u16 zbi_get16(const u8 *p)
-{
-	return (u16)(p[0] | ((u16)p[1] << 8));
-}
-
-static inline u32 zbi_get32(const u8 *p)
-{
-	return (u32)zbi_get16(p) | ((u32)zbi_get16(p + 2) << 16);
-}
-
-static inline u8 *zbi_put16(u8 *p, u16 v)
-{
-	p[0] = (u8)v;
-	p[1] = (u8)(v >> 8);
-	return p + 2;
-}
-
-static inline u8 *zbi_put32(u8 *p, u32 v)
-{
-	return zbi_put16(zbi_put16(p, (u16)v), (u16)(v >> 16));
-}
+/* Little-endian access to frames; p need not be aligned (zbi_le.c). */
+u16 zbi_get16(const u8 *p);
+u32 zbi_get32(const u8 *p);
+u8 *zbi_put16(u8 *p, u16 v); /* both return the octet after the value */
+u8 *zbi_put32(u8 *p, u32 v);
 
 /* One-second service (common.md 5). */
 void zbi_secondClockStart(void); /* idempotent; os_init calls it */

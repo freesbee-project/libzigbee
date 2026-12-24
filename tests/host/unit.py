@@ -71,6 +71,10 @@ def build(test, abi, work):
     head = test.read_text().split("*/", 1)[0]
     sources = re.search(r"SOURCES:([^\n]*(?:\n \*  [^\n]*)*)", head).group(1)
     sources = [ROOT / s for s in sources.replace("*", " ").split()]
+    # Frame access is linked into every test: a stub would read nothing.
+    frame_access = ROOT / "src/common/zbi_le.c"
+    if frame_access not in sources:
+        sources.append(frame_access)
     role = re.search(r"ROLE:\s*(\w+)", head).group(1)
 
     flags = BASE + ABIS[abi].split() + ROLES[role].split()
