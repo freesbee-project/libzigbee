@@ -20,6 +20,7 @@
 #include "zb_buffer.h"
 #include "tl_zb_mac.h"
 #include "ev_timer.h"
+#include "ev_buffer.h"
 #include "nwk_int.h"
 #include "nwk_ctx.h"
 #include "nwk_nib.h"
@@ -119,8 +120,12 @@ typedef struct {
 	bool childPending; /* copies for sleepy children still to be made */
 	u8 childIdx;       /* next neighbour table index for those copies */
 	u8 heardNum;
-	u16 heard[TL_ZB_NEIGHBOR_TABLE_NUM]; /* neighbours that relayed the frame */
+	/* Neighbours that relayed the frame: an event buffer held as long as
+	 * the record, passiveAckAddr of the SDK record points to it. */
+	u16 *heard;
 } _attribute_aligned_(4) brcPriv_t;
+
+#define BRC_HEARD_SIZE (TL_ZB_NEIGHBOR_TABLE_NUM * sizeof(u16))
 
 static brcPriv_t brcPriv[NWK_BRC_TRANSTBL_NUM];
 
@@ -461,24 +466,33 @@ static void brcRelease(u8 i)
 {
 #if ZB_ROUTER_ROLE
 	brcDropKeep(i);
+	if (brcPriv[i].heard != NULL) {
+		(void)ev_buf_free((u8 *)brcPriv[i].heard);
+	}
 	memset(&brcPriv[i], 0, sizeof brcPriv[i]);
 #endif
 	memset(&BRC_TAB[i], 0, sizeof BRC_TAB[i]);
 }
 
-/* Start the record of an own or received frame, in a free slot. */
-static void brcNewRecord(u8 i, u16 src, u8 seq)
+/* Start the record of an own or received frame, in a free slot. A router
+ * record needs an event buffer: FALSE without one, and there is no record. */
+static bool brcNewRecord(u8 i, u16 src, u8 seq)
 {
 	nwk_brcTransRecordEntry_t *r = &BRC_TAB[i];
 
 	brcRelease(i);
 #if ZB_ROUTER_ROLE
+	brcPriv[i].heard = (u16 *)ev_buf_allocate(BRC_HEARD_SIZE);
+	if (brcPriv[i].heard == NULL) {
+		return FALSE;
+	}
 	r->passiveAckAddr = brcPriv[i].heard;
 #endif
 	r->srcAddr = src;
 	r->seqNum = seq;
 	r->used = 1;
 	r->expirationTime = brcLife();
+	return TRUE;
 }
 
 /* ---- own broadcast ----------------------------------------------------- */
@@ -497,11 +511,10 @@ void nwk_brcSend(nwk_frame_t *f)
 		return;
 	}
 	i = brcFreeSlot();
-	if (i < 0) {
+	if (i < 0 || !brcNewRecord((u8)i, f->hdr.srcAddr, f->hdr.seqNum)) {
 		nwk_dataConfirm(f->buf, f->handle, NWK_STATUS_BT_TABLE_FULL);
 		return;
 	}
-	brcNewRecord((u8)i, f->hdr.srcAddr, f->hdr.seqNum);
 
 #if ZB_ROUTER_ROLE
 	{
@@ -568,10 +581,9 @@ bool nwk_brcReceive(const nwk_rx_t *rx)
 	}
 #endif
 	i = brcFreeSlot();
-	if (i < 0) {
+	if (i < 0 || !brcNewRecord((u8)i, src, seq)) {
 		return FALSE;
 	}
-	brcNewRecord((u8)i, src, seq);
 #if ZB_ROUTER_ROLE
 	brcAcceptRelay((u8)i, rx);
 #endif

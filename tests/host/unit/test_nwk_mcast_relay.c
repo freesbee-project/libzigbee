@@ -48,6 +48,15 @@ void *tl_bufInitalloc(zb_buf_t *p, u8 size)
 	return p->buf + sizeof p->buf - size;
 }
 
+u8 *ev_buf_allocate(u16 size)
+{
+	static u16 b[64][TL_ZB_NEIGHBOR_TABLE_NUM];
+	static int n;
+
+	(void)size;
+	return (u8 *)b[n++ % 64];
+}
+
 static void relay(u8 seq, u8 radius, u8 mode)
 {
 	static zb_buf_t buf;
