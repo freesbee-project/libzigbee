@@ -79,6 +79,7 @@ library, the port, the audits, the port notes or a disassembly.
 | flash and RAM reduction | coordinator | `docs/spec/size-optimization.md`, `docs/spec/size-hints.md` and its draft patch (both made from this repository only), open SDK sources, compiler output for our own sources, emulator runs (vendor archives as a black box) |
 | deviations D1 and D3 of the size work | coordinator, on the maintainer's decision (ss.md 4.2 edited) | `docs/spec/size-hints.md`, open SDK headers |
 | end device flash reduction (E1-E3) | coordinator | `docs/spec/size-hints.md`, `nwk*.md`, `mac.md`, open SDK headers and samples, host tests, emulator runs |
+| denser APS fragmentation and inter-PAN | coordinator | `aps.md`, open SDK headers, the previous code of this repository, compiler output for our own sources, host tests, emulator runs (vendor archives as a black box) |
 
 Hashes of the annex C test vectors were added to
 `scripts/cleanroom/public_keys.txt` after checking that each value occurs in the
