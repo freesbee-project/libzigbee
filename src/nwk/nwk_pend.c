@@ -2,10 +2,11 @@
 /* Router roles: unicast frames that wait for a route (nwk-frames.md 7,
  * nwk-routing.md 4.6). Who defines what: nwk_int.h.
  *
- * A waiting frame keeps its buffer and its nwk_frame_t. Each frame leaves the
- * queue exactly once: sent when its route is found, confirmed or dropped when
- * the discovery fails, when it has waited PEND_LIFE_S seconds, or when the
- * queue is cleared. */
+ * A waiting frame stays in its buffer: the payload is moved to the end, the
+ * nwk_frame_t is kept at the start, and the headers are written only when the
+ * frame is sent. Each frame leaves the queue exactly once: sent when its route
+ * is found, confirmed or dropped when the discovery fails, when it has waited
+ * PEND_LIFE_S seconds, or when the queue is cleared. */
 #include "zbi.h"
 #include "nwk_int.h"
 
@@ -15,26 +16,38 @@
 #define PEND_LIFE_S 60 /* no frame waits longer */
 
 typedef struct {
-	nwk_frame_t f;
-	u32 seq;    /* arrival order */
-	u16 macSrc; /* MAC sender of a relayed frame */
-	u8 age;     /* s waited */
-	bool used;
-	bool relayed; /* not an own frame */
+	zb_buf_t *buf; /* NULL when the place is free */
+	u32 seq;       /* arrival order */
+	u16 dst;       /* NWK destination */
+	u16 macSrc;    /* MAC sender of a relayed frame */
+	u8 age;        /* s waited */
+	bool relayed;  /* not an own frame */
 } _attribute_aligned_(4) pend_t;
+
+/* The payload of a waiting frame is at the end of its buffer, where the room in
+ * front of it holds at least a MAC request and an own header (nwk_int.h). */
+typedef char pendRoom[sizeof(nwk_frame_t) <= sizeof(zb_mscp_data_req_t) + NWK_OWN_HDR_MAX ? 1 : -1];
 
 static pend_t pend[PEND_NUM];
 static u32 pendSeq;
+
+/* Frees the place and gives back its frame. */
+static void pendTake(pend_t *p, nwk_frame_t *f)
+{
+	/* The frame is at the start of the data area. */
+	memcpy(f, p->buf->buf, sizeof *f);
+	p->buf = NULL;
+}
 
 /* Ends the wait of one frame with status. A relayed frame is reported to its
  * source when no route was found; an own frame gets its confirm. */
 static void pendComplete(pend_t *p, u8 status, bool report)
 {
-	nwk_frame_t f = p->f;
+	nwk_frame_t f;
 	bool relayed = p->relayed;
-	u16 dst = f.hdr.dstAddr;
+	u16 dst = p->dst;
 
-	p->used = FALSE;
+	pendTake(p, &f);
 	if (relayed && report) {
 		nwk_statusSend(f.hdr.srcAddr, NWK_COMMAND_STATUS_NO_ROUTE_AVAILABLE, dst);
 	}
@@ -48,11 +61,20 @@ bool nwk_pendAdd(nwk_frame_t *f, bool relayed, u16 macSrc)
 	for (i = 0; i < PEND_NUM; i++) {
 		pend_t *p = &pend[i];
 
-		if (!p->used) {
-			p->f = *f;
+		if (p->buf == NULL) {
+			u8 *end = tl_bufInitalloc(f->buf, f->len);
+
+			/* No frame that was received or built is this long. */
+			if (end < f->buf->buf + sizeof *f) {
+				return FALSE;
+			}
+			memmove(end, f->payload, f->len);
+			f->payload = end;
+			memcpy(f->buf->buf, f, sizeof *f);
+			p->buf = f->buf;
+			p->dst = f->hdr.dstAddr;
 			p->seq = ++pendSeq;
 			p->age = 0;
-			p->used = TRUE;
 			p->relayed = relayed;
 			p->macSrc = macSrc;
 			return TRUE;
@@ -78,7 +100,7 @@ void nwk_pendRouteFound(u16 dst)
 		for (i = 0; i < PEND_NUM; i++) {
 			pend_t *p = &pend[i];
 
-			if (p->used && p->seq <= limit && p->f.hdr.dstAddr == dst &&
+			if (p->buf != NULL && p->seq <= limit && p->dst == dst &&
 			    (best == NULL || p->seq < best->seq)) {
 				best = p;
 			}
@@ -86,10 +108,9 @@ void nwk_pendRouteFound(u16 dst)
 		if (best == NULL) {
 			return;
 		}
-		f = best->f;
 		relayed = best->relayed;
 		macSrc = best->macSrc;
-		best->used = FALSE;
+		pendTake(best, &f);
 		nwk_unicastSend(&f, relayed, macSrc);
 	}
 }
@@ -102,7 +123,7 @@ void nwk_pendRouteFailed(u16 dst)
 	for (i = 0; i < PEND_NUM; i++) {
 		pend_t *p = &pend[i];
 
-		if (p->used && p->f.hdr.dstAddr == dst) {
+		if (p->buf != NULL && p->dst == dst) {
 			pendComplete(p, NWK_STATUS_ROUTE_DISCOVERY_FAILED, TRUE);
 		}
 	}
@@ -114,7 +135,7 @@ void nwk_pendClear(void)
 	u8 i;
 
 	for (i = 0; i < PEND_NUM; i++) {
-		if (pend[i].used) {
+		if (pend[i].buf != NULL) {
 			pendComplete(&pend[i], MAC_STA_BAD_STATE, FALSE);
 		}
 	}
@@ -127,7 +148,7 @@ void nwk_pendSecondTick(void)
 	for (i = 0; i < PEND_NUM; i++) {
 		pend_t *p = &pend[i];
 
-		if (p->used && ++p->age >= PEND_LIFE_S) {
+		if (p->buf != NULL && ++p->age >= PEND_LIFE_S) {
 			pendComplete(p, NWK_STATUS_ROUTE_DISCOVERY_FAILED, TRUE);
 		}
 	}
