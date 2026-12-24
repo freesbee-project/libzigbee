@@ -73,6 +73,7 @@ library, the port, the audits, the port notes or a disassembly.
 | important findings of the same review, sections SS and NWK management; rejoin step of the probe node | coordinator | `docs/spec/fixes-review-2026-12-24.md`, open SDK sources, public standards, emulator runs (vendor archives as a black box) |
 | important findings of the same review, section APS; lost beacon request of a scan | coordinator | `docs/spec/fixes-review-2026-12-24.md`, open SDK sources, public standards, emulator runs (vendor archives as a black box) |
 | important findings of the same review, section NWK data path | coordinator | `docs/spec/fixes-review-2026-12-24.md`, public standards, open SDK headers, emulator runs (vendor archives as a black box) |
+| important findings of the same review, section ZDO, zbapi, BDB, GP | coordinator | `docs/spec/fixes-review-2026-12-24.md`, open SDK sources, public standards, emulator runs (vendor archives as a black box) |
 
 Hashes of the annex C test vectors were added to
 `scripts/cleanroom/public_keys.txt` after checking that each value occurs in the
