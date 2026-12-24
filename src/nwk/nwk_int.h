@@ -188,9 +188,11 @@ void nwk_rejoinRspCmd(nwk_rx_t *rx, const nwkCmd_t *cmd); /* nwk_join.c */
 void nwk_statusCmd(nwk_rx_t *rx, const nwkCmd_t *cmd);    /* nwk.c (ED), nwk_route.c */
 void nwk_updateCmd(nwk_rx_t *rx, const nwkCmd_t *cmd);    /* nwk_conflict.c */
 #if ZB_ROUTER_ROLE
-void nwk_routeReqCmd(nwk_rx_t *rx, const nwkCmd_t *cmd);     /* nwk_route.c */
-void nwk_routeReplyCmd(nwk_rx_t *rx, const nwkCmd_t *cmd);   /* nwk_route.c */
-void nwk_routeRecordCmd(nwk_rx_t *rx, const nwkCmd_t *cmd);  /* nwk_route.c */
+void nwk_routeReqCmd(nwk_rx_t *rx, const nwkCmd_t *cmd);    /* nwk_route.c */
+void nwk_routeReplyCmd(nwk_rx_t *rx, const nwkCmd_t *cmd);  /* nwk_route.c */
+void nwk_routeRecordCmd(nwk_rx_t *rx, const nwkCmd_t *cmd); /* nwk_route.c */
+/* A link to addr is reported broken: our route to it is not used again. */
+void nwk_routeLinkFailed(u16 addr);                          /* nwk_route.c */
 void nwk_rejoinReqCmd(nwk_rx_t *rx, const nwkCmd_t *cmd);    /* nwk_parent.c */
 void nwk_linkStatusCmd(nwk_rx_t *rx, const nwkCmd_t *cmd);   /* nwk_link.c */
 void nwk_reportCmd(nwk_rx_t *rx, const nwkCmd_t *cmd);       /* nwk_conflict.c */

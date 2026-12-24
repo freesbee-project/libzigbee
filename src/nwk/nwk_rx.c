@@ -124,6 +124,18 @@ static void rxRelay(nwk_rx_t *rx)
 	f.len = rx->payloadLen;
 	f.handle = NWK_INTERNAL_DATA_RECEIVED_HANDLE;
 	f.flags = rx->secured ? NWK_TXF_SECURE : 0;
+	/* A link failure on its way to our end device child: the route is
+	 * stale here as well (R22 3.6.3.7). */
+	if (rx->hdr.frameControl.frameType == FRAME_TYPE_COMMAND && rx->payloadLen >= 4 &&
+	    rx->payload[0] == NWK_CMD_NETWORK_STATUS &&
+	    (rx->payload[1] == NWK_COMMAND_STATUS_NONE_TREE_LINK_FAILURE ||
+	     rx->payload[1] == NWK_COMMAND_STATUS_TREE_LINK_FAILURE)) {
+		tl_zb_normal_neighbor_entry_t *c = nwk_childGet(rx->hdr.dstAddr);
+
+		if (c != NULL && c->deviceType == NWK_DEVICE_TYPE_ED) {
+			nwk_routeLinkFailed(zbi_get16(rx->payload + 2));
+		}
+	}
 	if (rx->hdr.frameControl.srcRoute) {
 		nwk_routeRecordArrived(rx->hdr.srcAddr);
 	}

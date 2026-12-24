@@ -895,38 +895,28 @@ static u16 transitManyToOne(nwk_frame_t *f, u16 macSrc)
 	return pickRouterNeighbour(macSrc, ZBI_ADDR_NONE);
 }
 
+void nwk_routeLinkFailed(u16 addr)
+{
+	nwk_routingTabEntry_t *r = routeGet(addr);
+
+	if (r != NULL && routeUsable(r)) {
+		routeInactive(r);
+	}
+}
+
+/* A network status addressed to this device or broadcast: the indication to
+ * ZDO. The NWK destination decides, not the address in the command: a link
+ * failure for us ends our route to that address (R22 3.6.3.7). */
 void nwk_statusCmd(nwk_rx_t *rx, const nwkCmd_t *cmd)
 {
 	u8 code = cmd->nwkStatus.statusCode;
 	u16 addr = cmd->nwkStatus.dstAddr;
-	bool broadcast = ZB_NWK_IS_ADDRESS_BROADCAST(rx->hdr.dstAddr);
 
 	if ((code == NWK_COMMAND_STATUS_NONE_TREE_LINK_FAILURE ||
 	     code == NWK_COMMAND_STATUS_TREE_LINK_FAILURE) &&
-	    !broadcast && edChild(addr)) {
-		nwk_routingTabEntry_t *r = routeGet(addr);
-		nwk_frame_t f;
-
-		if (r != NULL) {
-			routeInactive(r);
-		}
-		if (rx->hdr.radius > 1) {
-			memset(&f, 0, sizeof(f));
-			f.buf = rx->buf;
-			f.hdr = rx->hdr;
-			f.hdr.dstAddr = addr;
-			f.hdr.radius--;
-			f.payload = rx->payload;
-			f.len = rx->payloadLen;
-			f.handle = NWK_INTERNAL_DATA_RECEIVED_HANDLE;
-			f.flags = rx->secured ? NWK_TXF_SECURE : 0;
-			nwk_unicastSend(&f, TRUE, rx->macSrc);
-			return;
-		}
-		zb_buf_free(rx->buf);
-		return;
+	    !ZB_NWK_IS_ADDRESS_BROADCAST(rx->hdr.dstAddr)) {
+		nwk_routeLinkFailed(addr);
 	}
-	/* For this device: the indication to ZDO. */
 	tl_zbNwkNlmeNwkStatusInd(rx->buf, addr, (nwk_statusCode_t)code);
 }
 
