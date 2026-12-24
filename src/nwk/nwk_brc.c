@@ -107,11 +107,11 @@ static int brcFreeSlot(void)
 
 /* State of a router record that only NWK needs. */
 typedef struct {
-	zb_buf_t *keep; /* frame, payload in plain; NULL when it has no work */
-	u8 *payload;    /* payload inside keep */
+	/* NULL when the record has no work; else the header of the copies,
+	 * followed by the payload in plain (brcHdr, brcPayload). */
+	zb_buf_t *keep;
 	u8 len;
 	bool secure;       /* transmissions are secured */
-	nwk_hdr_t hdr;     /* header of the copies */
 	bool relayPending; /* received frame waiting for its relay */
 	u32 relayMs;       /* jitter left */
 	u8 repeatsLeft;
@@ -123,6 +123,20 @@ typedef struct {
 } _attribute_aligned_(4) brcPriv_t;
 
 static brcPriv_t brcPriv[NWK_BRC_TRANSTBL_NUM];
+
+/* A kept frame holds its header in the buffer too: the table stays small. */
+typedef char
+	brcKeepFits[sizeof(nwk_hdr_t) + NWK_ALLOC_LEN <= sizeof(((zb_buf_t *)0)->buf) ? 1 : -1];
+
+static nwk_hdr_t *brcHdr(const brcPriv_t *p)
+{
+	return (nwk_hdr_t *)p->keep->buf;
+}
+
+static u8 *brcPayload(const brcPriv_t *p)
+{
+	return p->keep->buf + sizeof(nwk_hdr_t);
+}
 static ev_timer_event_t brcTimer;
 
 static void brcDropKeep(u8 i)
@@ -130,7 +144,6 @@ static void brcDropKeep(u8 i)
 	if (brcPriv[i].keep != NULL) {
 		zb_buf_free(brcPriv[i].keep);
 		brcPriv[i].keep = NULL;
-		brcPriv[i].payload = NULL;
 	}
 }
 
@@ -146,7 +159,7 @@ static bool brcWork(u8 i)
  * nwk-routing.md 7.3 and not to groups. */
 static bool brcPaEnabled(u8 i)
 {
-	const nwk_hdr_t *h = &brcPriv[i].hdr;
+	const nwk_hdr_t *h = brcHdr(&brcPriv[i]);
 	u16 dst = h->dstAddr;
 
 	if (!NWK_BRC_PASSIVE_ACK_ENABLE || h->frameControl.multicastFlg) {
@@ -252,7 +265,6 @@ static bool brcKeep(u8 i, const nwk_hdr_t *h, const u8 *payload, u8 len, bool se
 {
 	brcPriv_t *p = &brcPriv[i];
 	zb_buf_t *buf;
-	u8 *q;
 
 	if (len > NWK_ALLOC_LEN) {
 		return FALSE;
@@ -261,14 +273,12 @@ static bool brcKeep(u8 i, const nwk_hdr_t *h, const u8 *payload, u8 len, bool se
 	if (buf == NULL) {
 		return FALSE;
 	}
-	TL_BUF_INITIAL_ALLOC(buf, NWK_ALLOC_LEN, q, u8 *);
-	memcpy(q, payload, len);
 	brcDropKeep(i);
 	p->keep = buf;
-	p->payload = q;
 	p->len = len;
 	p->secure = secure;
-	p->hdr = *h;
+	*brcHdr(p) = *h;
+	memcpy(brcPayload(p), payload, len);
 	return TRUE;
 }
 
@@ -290,11 +300,11 @@ static bool brcSendCopy(u8 i, u16 macDst)
 		return FALSE;
 	}
 	TL_BUF_INITIAL_ALLOC(buf, NWK_ALLOC_LEN, q, u8 *);
-	memcpy(q, p->payload, p->len);
+	memcpy(q, brcPayload(p), p->len);
 
 	memset(&f, 0, sizeof f);
 	f.buf = buf;
-	f.hdr = p->hdr;
+	f.hdr = *brcHdr(p);
 	f.payload = q;
 	f.len = p->len;
 	f.handle = NWK_INTERNAL_DATA_RECEIVED_HANDLE; /* not own: the confirm frees it */
