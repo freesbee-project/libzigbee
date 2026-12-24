@@ -150,6 +150,12 @@ static void txNoRoute(nwk_frame_t *f, u16 macSrc)
 	bool own = txOwn(f->handle);
 	u16 dst = f->hdr.dstAddr;
 
+	/* A group frame in transit without a route is discarded (R22 3.6.6.4);
+	 * one of an end device child is discovered for, like its unicasts. */
+	if (!own && f->hdr.frameControl.multicastFlg && nwk_childGet(macSrc) == NULL) {
+		nwk_txDone(f->buf, f->handle, NWK_STATUS_ROUTE_ERROR, dst, ZBI_ADDR_NONE, own);
+		return;
+	}
 	if (f->hdr.frameControl.discRoute) {
 		if (nwk_pendAdd(f, !own, macSrc)) {
 			if (!nwk_routeDiscover(dst, f->hdr.frameControl.multicastFlg != 0)) {
@@ -202,7 +208,7 @@ void nwk_unicastSend(nwk_frame_t *f, bool relayed, u16 macSrc)
 				   txOwn(f->handle));
 			return;
 		}
-	} else if (nwk_childGet(dst)) {
+	} else if (!f->hdr.frameControl.multicastFlg && nwk_childGet(dst)) {
 		next = dst;
 	} else {
 		next = nwk_routeNextHop(f, relayed, macSrc);

@@ -550,7 +550,7 @@ void tl_zbMacMcpsDataIndicationHandler(void *arg)
 		rxDeliver(&rx);
 		return;
 	}
-	if (dst == own) {
+	if (dst == own && !groupFrame) {
 #if ZB_ROUTER_ROLE
 		if (rx.hdr.frameControl.srcRoute) {
 			nwk_routeRecordArrived(src);

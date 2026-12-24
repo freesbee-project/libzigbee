@@ -407,6 +407,26 @@ static void rdiscArm(rdisc_t *d, u32 firstMs)
 	}
 }
 
+/* A group route that no queued frame has tried is validated by a network
+ * status of its own (R22 3.6.3.6). */
+static void routeValidate(nwk_routingTabEntry_t *r)
+{
+	nwkCmd_t cmd;
+	nwk_hdr_t h;
+	nwk_frame_t f;
+
+	memset(&cmd, 0, sizeof(cmd));
+	cmd.cmdId = NWK_CMD_NETWORK_STATUS;
+	cmd.nwkStatus.statusCode = NWK_COMMAND_STATUS_VALIDATE_ROUTE;
+	cmd.nwkStatus.dstAddr = r->dstAddr;
+	nwk_cmdHdrInit(&h, r->dstAddr, 0, NULL);
+	h.frameControl.multicastFlg = 1;
+	r->status = NWK_ROUTE_STATE_ACTIVE;
+	if (nwk_cmdFrame(&f, &h, &cmd, NWK_INTERNAL_NETWORK_STATUS_CMD_HANDLE)) {
+		nwk_frameTransmit(&f, r->nextHopAddr);
+	}
+}
+
 /* Expiry of a discovery (nwk-routing.md 4.6). */
 static void rdiscExpire(rdisc_t *d)
 {
@@ -423,6 +443,10 @@ static void rdiscExpire(rdisc_t *d)
 	}
 	if (r && routeUsable(r)) {
 		nwk_pendRouteFound(dst);
+		r = routeGet(dst);
+		if (r && r->groupIdFlag && r->status == NWK_ROUTE_STATE_VALIDATION_UNDERWAY) {
+			routeValidate(r);
+		}
 		return;
 	}
 	if (r && routeDiscovering(r)) {
@@ -1055,6 +1079,7 @@ u16 nwk_routeNextHop(nwk_frame_t *f, bool relayed, u16 macSrc)
 {
 	u16 dst = f->hdr.dstAddr;
 	u16 next = ZBI_ADDR_NONE;
+	bool group = f->hdr.frameControl.multicastFlg != 0;
 	nwk_routingTabEntry_t *r;
 	tl_zb_normal_neighbor_entry_t *e;
 
@@ -1069,7 +1094,7 @@ u16 nwk_routeNextHop(nwk_frame_t *f, bool relayed, u16 macSrc)
 		}
 	}
 #if ZB_COORDINATOR_ROLE
-	if (f->hdr.radius > 1) {
+	if (!group && f->hdr.radius > 1) {
 		nwk_routeRecordTabEntry_t *rec = rrecFind(dst);
 
 		if (rec != NULL && rec->relayCnt != 0) {
@@ -1083,12 +1108,15 @@ u16 nwk_routeNextHop(nwk_frame_t *f, bool relayed, u16 macSrc)
 		}
 	}
 #endif
-	e = nwk_neTblGetByShortAddr(dst);
+	/* A group ID is no device address; its route has the group flag, which
+	 * a unicast ignores (R22 3.6.6.2.2). */
+	e = group ? NULL : nwk_neTblGetByShortAddr(dst);
 	if (e != NULL && e->outgoingCost != 0 && costBelowThreshold(e)) {
 		next = dst;
 	}
 	r = routeGet(dst);
-	if (next == ZBI_ADDR_NONE && r != NULL && routeUsable(r) && !r->groupIdFlag) {
+	if (next == ZBI_ADDR_NONE && r != NULL && routeUsable(r) &&
+	    (r->groupIdFlag != 0) == group) {
 		if (relayed && r->nextHopAddr == macSrc) {
 			/* The route leads back to the sender: delete it. */
 			routeFree(r);
