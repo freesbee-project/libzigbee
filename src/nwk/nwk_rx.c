@@ -497,7 +497,10 @@ void tl_zbMacMcpsDataIndicationHandler(void *arg)
 		tl_zbNwkAddrMapAdd(src, rx.hdr.srcIeeeAddr, &ref);
 	}
 #if ZB_ROUTER_ROLE
-	if (rx.macSrc != src && !ZB_NWK_IS_ADDRESS_BROADCAST(dst)) {
+	/* A group frame comes back over any neighbour: no sign of a move
+	 * (R22 3.6.2.3). */
+	if (rx.macSrc != src && !ZB_NWK_IS_ADDRESS_BROADCAST(dst) &&
+	    !rx.hdr.frameControl.multicastFlg) {
 		tl_zb_normal_neighbor_entry_t *c = nwk_childGet(src);
 
 		if (c && c->deviceType == NWK_DEVICE_TYPE_ED) {
