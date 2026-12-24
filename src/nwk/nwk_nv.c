@@ -32,16 +32,6 @@
 #define NB_REL_SHIFT     4
 #define NB_FLAG_USED     0x80
 
-typedef struct {
-	u16 shortAddr;
-	addrExt_t ext;
-	u8 depth;
-	u8 rxIdle;
-	u8 devType;
-	u8 rel;
-	bool used;
-} _attribute_aligned_(4) nbRec_t;
-
 typedef bool (*nvMatch_t)(const u8 *rec, const void *key);
 
 /* ---- record layout ------------------------------------------------------ */
@@ -53,17 +43,6 @@ static void nbPack(u8 *r, u16 shortAddr, const u8 *ext, u8 depth, u8 rxIdle, u8 
 	r[10] = depth;
 	r[11] = (u8)((rxIdle ? NB_FLAG_RX : 0) | ((devType & 0x07) << NB_DEVTYPE_SHIFT) |
 		     ((rel & 0x07) << NB_REL_SHIFT) | NB_FLAG_USED);
-}
-
-static void nbDecode(const u8 *r, nbRec_t *o)
-{
-	o->shortAddr = zbi_get16(r);
-	memcpy(o->ext, r + 2, EXT_ADDR_LEN);
-	o->depth = r[10];
-	o->rxIdle = r[11] & NB_FLAG_RX;
-	o->devType = (r[11] >> NB_DEVTYPE_SHIFT) & 0x07;
-	o->rel = (r[11] >> NB_REL_SHIFT) & 0x07;
-	o->used = (r[11] & NB_FLAG_USED) != 0;
 }
 
 /* Record of a neighbour table entry; rel is the relationship to store. */
@@ -214,46 +193,48 @@ static u32 edTimeoutDefault(void)
 static bool nbRestoreOne(const u8 *rec, const void *arg)
 {
 	bool *parentDone = (bool *)arg;
-	nbRec_t n;
 	tl_zb_normal_neighbor_entry_t e;
+	u16 shortAddr = zbi_get16(rec);
+	addrExt_t ext;
+	u8 depth = rec[10];
+	u8 devType = (rec[11] >> NB_DEVTYPE_SHIFT) & 0x07;
+	u8 rel = nbRel(rec);
 	u16 ref = 0;
 	u16 idx = 0;
 	bool existed;
 
-	nbDecode(rec, &n);
-	if (!n.used || n.depth > NWK_MAX_DEPTH) {
+	memcpy(ext, rec + 2, EXT_ADDR_LEN);
+	if (!nbValid(rec) || depth > NWK_MAX_DEPTH) {
 		return false;
 	}
-	if (ZB_IEEE_ADDR_IS_ZERO(n.ext) || ZB_IEEE_ADDR_IS_INVALID(n.ext)) {
+	if (ZB_IEEE_ADDR_IS_ZERO(ext) || ZB_IEEE_ADDR_IS_INVALID(ext)) {
 		return false;
 	}
-	if (n.rel == NEIGHBOR_IS_PARENT) {
-		if (*parentDone || !ZBI_IS_UNICAST(n.shortAddr) ||
-		    (n.devType != NWK_DEVICE_TYPE_COORDINATOR &&
-		     n.devType != NWK_DEVICE_TYPE_ROUTER)) {
+	if (rel == NEIGHBOR_IS_PARENT) {
+		if (*parentDone || !ZBI_IS_UNICAST(shortAddr) ||
+		    (devType != NWK_DEVICE_TYPE_COORDINATOR && devType != NWK_DEVICE_TYPE_ROUTER)) {
 			return false;
 		}
-	} else if (n.rel == NEIGHBOR_IS_CHILD) {
-		if (n.devType != NWK_DEVICE_TYPE_ED || n.shortAddr == 0 ||
-		    !ZBI_IS_UNICAST(n.shortAddr)) {
+	} else if (rel == NEIGHBOR_IS_CHILD) {
+		if (devType != NWK_DEVICE_TYPE_ED || shortAddr == 0 || !ZBI_IS_UNICAST(shortAddr)) {
 			return false;
 		}
 	} else {
 		return false;
 	}
 
-	existed = tl_idxByExtAddr(&idx, n.ext) == 0;
-	if (tl_zbNwkAddrMapAdd(n.shortAddr, n.ext, &ref) != NWK_STATUS_SUCCESS) {
+	existed = tl_idxByExtAddr(&idx, ext) == 0;
+	if (tl_zbNwkAddrMapAdd(shortAddr, ext, &ref) != NWK_STATUS_SUCCESS) {
 		return false;
 	}
 
 	memset(&e, 0, sizeof(e));
 	e.addrmapIdx = ref;
-	e.relationship = n.rel;
-	e.deviceType = n.devType;
-	e.rxOnWhileIdle = n.rxIdle;
-	e.depth = n.depth;
-	if (n.rel == NEIGHBOR_IS_CHILD) {
+	e.relationship = rel;
+	e.deviceType = devType;
+	e.rxOnWhileIdle = rec[11] & NB_FLAG_RX;
+	e.depth = depth;
+	if (rel == NEIGHBOR_IS_CHILD) {
 		e.devTimeout = edTimeoutDefault();
 		e.timeoutCnt = e.devTimeout;
 	}
@@ -263,7 +244,7 @@ static bool nbRestoreOne(const u8 *rec, const void *arg)
 		}
 		return false;
 	}
-	if (n.rel == NEIGHBOR_IS_PARENT) {
+	if (rel == NEIGHBOR_IS_PARENT) {
 		*parentDone = true;
 	}
 	return false;
