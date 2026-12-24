@@ -185,11 +185,13 @@ static void discStore(const mac_panDesc_t *pd, const zb_mac_beacon_payload_t *bp
 		e.addrMode = ADDR_MODE_EXT;
 		memcpy(e.extAddr, pd->coordAddr.addr.extAddr, sizeof(addrExt_t));
 		/* The short address is needed to send to the parent: look it up. */
-		if (tl_idxByExtAddr(&idx, e.extAddr) != 0 ||
-		    !ZBI_IS_UNICAST(tl_zbshortAddrByIdx(idx))) {
-			e.shortAddr = ZBI_ADDR_NONE;
-		} else {
-			e.shortAddr = tl_zbshortAddrByIdx(idx);
+		e.shortAddr = ZBI_ADDR_NONE;
+		if (tl_idxByExtAddr(&idx, e.extAddr) == 0) {
+			u16 known = tl_zbshortAddrByIdx(idx);
+
+			if (ZBI_IS_UNICAST(known)) {
+				e.shortAddr = known;
+			}
 		}
 	} else {
 		e.addrMode = ADDR_MODE_SHORT;
