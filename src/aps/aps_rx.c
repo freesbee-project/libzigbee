@@ -253,19 +253,16 @@ bool aps_ackSend(const aps_data_ind_t *ind, const aps_hdr_t *h, bool secured, bo
 		aps_hdr_t a;
 		bool cmd = APS_FC_TYPE(h->fc) == APS_FC_CMD;
 
-		memset(&a, 0, sizeof a);
+		a = *h; /* cluster, profile, counter */
 		a.fc = APS_FC_ACK;
-		a.counter = h->counter;
 		if (cmd) {
 			/* Command acknowledgements are never APS-secured. */
 			a.fc |= APS_FC_ACKFMT;
 			secured = FALSE;
 		} else {
 			/* Endpoints are swapped with respect to the data. */
-			a.dstEp = ind->src_ep;
-			a.cluster = ind->cluster_id;
-			a.profile = ind->profile_id;
-			a.srcEp = ind->dst_ep;
+			a.dstEp = h->srcEp;
+			a.srcEp = h->dstEp;
 			if ((h->extFc & 3) != 0) {
 				a.fc |= APS_FC_EXT;
 				a.extFc = 2; /* what 2.2.5.2.3 asks */
