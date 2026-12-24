@@ -55,7 +55,7 @@ static _attribute_ram_code_ bool staleBuffer(void *p)
 		return FALSE;
 	}
 	off = (u32)((u8 *)p - base);
-	b = (zb_buf_t *)(base + (off / sizeof(zb_buf_t)) * sizeof(zb_buf_t));
+	b = (zb_buf_t *)((u8 *)p - off % sizeof(zb_buf_t));
 	return b->hdr.used == 0;
 }
 
@@ -127,6 +127,7 @@ tl_zb_task_t *tl_zbTaskQPop(u8 idx, tl_zb_task_t *taskInfo)
 _attribute_ram_code_ u8 tl_zbTaskPost(tl_zb_callback_t func, void *arg)
 {
 	tl_zb_task_t t;
+	u8 code = SYS_EXCEPTTION_COMMON_TASK_POST;
 
 	t.tlCb = func;
 	t.data = arg;
@@ -137,13 +138,12 @@ _attribute_ram_code_ u8 tl_zbTaskPost(tl_zb_callback_t func, void *arg)
 	/* The argument is consumed on overflow. */
 	if (is_zb_buf(arg)) {
 		zb_buf_free((zb_buf_t *)arg);
-		ZB_EXCEPTION_POST(SYS_EXCEPTTION_ZB_TASK_POST);
+		code = SYS_EXCEPTTION_ZB_TASK_POST;
 	} else if (arg != NULL && is_ev_buf(arg)) {
 		ev_buf_free((u8 *)arg);
-		ZB_EXCEPTION_POST(SYS_EXCEPTTION_EV_TASK_POST);
-	} else {
-		ZB_EXCEPTION_POST(SYS_EXCEPTTION_COMMON_TASK_POST);
+		code = SYS_EXCEPTTION_EV_TASK_POST;
 	}
+	ZB_EXCEPTION_POST(code);
 	return ZB_RET_OVERFLOW;
 }
 
