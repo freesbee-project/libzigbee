@@ -240,8 +240,8 @@ static bool txIndirect(const nwk_frame_t *f, u16 macDst)
 
 void nwk_frameTransmit(nwk_frame_t *f, u16 macDst)
 {
-	nwk_hdr_t h;
-	zb_mscp_data_req_t req;
+	nwk_hdr_t *h = &f->hdr;
+	zb_mscp_data_req_t req __attribute__((aligned(4)));
 #if !ZB_ED_ROLE
 	u8 relayCopy[2 * NWK_MAX_SOURCE_ROUTE];
 #endif
@@ -268,9 +268,8 @@ void nwk_frameTransmit(nwk_frame_t *f, u16 macDst)
 	}
 #endif
 
-	h = f->hdr;
-	h.frameControl.security = secure ? 1 : 0;
-	total = getNwkHdrSize(&h); /* includes the auxiliary header */
+	h->frameControl.security = secure ? 1 : 0;
+	total = getNwkHdrSize(h); /* includes the auxiliary header */
 	base = secure ? (u8)(total - SS_NWK_AUX_LEN) : total;
 	frameLen = (u16)(total + f->len + (secure ? SS_MIC_LEN : 0));
 	if (frameLen > NWK_MAX_FRAME) {
@@ -287,12 +286,12 @@ void nwk_frameTransmit(nwk_frame_t *f, u16 macDst)
 	/* The header is written over the old one of a relayed frame, which the
 	 * relay list points into: copy the list first. An end device neither
 	 * relays nor source routes. */
-	if (h.srcRouteSubframe.relayCnt) {
-		memcpy(relayCopy, h.srcRouteSubframe.relayList, 2 * h.srcRouteSubframe.relayCnt);
-		h.srcRouteSubframe.relayList = relayCopy;
+	if (h->srcRouteSubframe.relayCnt) {
+		memcpy(relayCopy, h->srcRouteSubframe.relayList, 2 * h->srcRouteSubframe.relayCnt);
+		h->srcRouteSubframe.relayList = relayCopy;
 	}
 #endif
-	nwkHdrBuilder(frame, &h);
+	nwkHdrBuilder(frame, h);
 	if (secure && !ss_nwkSecure(frame, base, f->len)) {
 		txFail(f, macDst, NWK_STATUS_DECRYPT_ERROR);
 		return;

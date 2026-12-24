@@ -51,8 +51,6 @@ void nwk_cmdHdrInit(nwk_hdr_t *h, u16 dst, u8 radius, const u8 *dstIeee)
 	h->srcAddr = NIB_NETWORK_ADDRESS();
 	h->frameControl.frameType = FRAME_TYPE_COMMAND;
 	h->frameControl.protocolVer = 2;
-	h->frameControl.discRoute = 0;
-	h->frameControl.multicastFlg = 0;
 	h->frameControl.srcIEEEAddr = 1;
 	memcpy(h->srcIeeeAddr, NIB_IEEE_ADDRESS(), sizeof(extAddr_t));
 	if (dstIeee != NULL) {

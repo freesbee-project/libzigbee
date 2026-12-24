@@ -127,7 +127,8 @@ typedef struct {
 
 /* Build header, secure and hand the frame to the MAC for next hop macDst
  * (0xffff: broadcast). Indirect for a sleeping own child. Consumes f->buf;
- * every outcome, immediate or later, arrives in nwk_txDone(). */
+ * every outcome, immediate or later, arrives in nwk_txDone(). The header in
+ * f is finished in place: it is of no use afterwards. */
 void nwk_frameTransmit(nwk_frame_t *f, u16 macDst);
 /* Unicast: choose the next hop (nwk-routing.md 3; ED: the parent), add route
  * record or source route, or queue the frame and start a discovery. relayed:

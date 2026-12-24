@@ -214,6 +214,7 @@ static void discStore(const mac_panDesc_t *pd, const zb_mac_beacon_payload_t *bp
 }
 
 /* Formation counts the PANs per channel (nwk-join.md 6.1). */
+#if !ZB_ED_ROLE
 static void discCountPan(u8 channel)
 {
 	u8 *count;
@@ -226,6 +227,7 @@ static void discCountPan(u8 channel)
 		(*count)++;
 	}
 }
+#endif
 
 #if ZB_ROUTER_ROLE
 /* A joined router: PAN identifier conflict (nwk-join.md 11) and the depth of
@@ -300,10 +302,12 @@ void tl_zbMacMlmeBeaconNotifyIndicationHandler(void *arg)
 			discStore(&pd, &bp, &sf, TRUE);
 		}
 		break;
+#if !ZB_ED_ROLE
 	case NLME_STATE_FORMATION:
 		discStore(&pd, &bp, &sf, FALSE);
 		discCountPan(pd.logicalChannel);
 		break;
+#endif
 	default:
 #if ZB_ROUTER_ROLE
 		discRouterBeacon(&pd, &bp);

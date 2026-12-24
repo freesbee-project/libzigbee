@@ -345,13 +345,14 @@ void tl_zbMacMcpsDataIndicationHandler(void *arg)
 	}
 #endif
 	if (ZB_NWK_IS_ADDRESS_BROADCAST(dst)) {
+#if !ZB_ED_ROLE
 		if (dst != NWK_BROADCAST_ALL_DEVICES && dst != NWK_BROADCAST_RX_ON_WHEN_IDLE &&
 		    dst != NWK_BROADCAST_ROUTER_COORDINATOR &&
 		    dst != NWK_BROADCAST_LOW_POWER_ROUTER) {
 			rxDrop(buf, FALSE);
 			return;
 		}
-#if ZB_ED_ROLE
+#else
 		if (dst != NWK_BROADCAST_ALL_DEVICES &&
 		    (dst != NWK_BROADCAST_RX_ON_WHEN_IDLE || !g_zbMacPib.rxOnWhenIdle)) {
 			rxDrop(buf, FALSE);
