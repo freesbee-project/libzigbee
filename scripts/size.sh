@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
-# Size of the router sample and of the two end device samples built with
+# Size of the router, coordinator and two end device samples built with
 # libzigbee.
 # Usage: scripts/size.sh <toolchain> <sdk> <out>
 # Fails if an image or its .bss grows beyond the limits below; lower them with
@@ -13,6 +13,7 @@ LIMITS="
 sampleLight:router:190776:23964:5808
 sampleSwitch:ed:142620:13396:5536
 sampleContactSensor:ed:129180:13460:5536
+sampleGW:coordinator:171792:28528:5840
 "
 
 tc=$1
@@ -23,10 +24,11 @@ mkdir -p "$out"
 out=$(CDPATH= cd -- "$out" && pwd)
 
 cmake -S "$root" -B "$out/lib" -DTOOLCHAIN_PREFIX="$tc" >"$out/cmake.log" 2>&1
-cmake --build "$out/lib" -j8 --target zb_router zb_ed >"$out/lib.log" 2>&1
+cmake --build "$out/lib" -j8 --target zb_router zb_ed zb_coordinator >"$out/lib.log" 2>&1
 make -j8 -f "$root/tests/sdk_apps/Makefile" SDK="$sdk" TC32="$tc" LIBS="$out/lib" \
 	NAME=new OUT="$out/img" "$out/img/sampleLight-new.bin" \
 	"$out/img/sampleSwitch-new.bin" "$out/img/sampleContactSensor-new.bin" \
+	"$out/img/sampleGW-new.bin" \
 	>"$out/img.log" 2>&1
 
 python3 - "$tc" "$out" "$root" $LIMITS <<'EOF'
