@@ -13,7 +13,7 @@ LIMITS="
 sampleLight:router:189352:23964:5808
 sampleSwitch:ed:141436:13396:5536
 sampleContactSensor:ed:128012:13460:5536
-sampleGW:coordinator:170464:28528:5840
+sampleGW:coordinator:170448:28528:5840
 "
 
 tc=$1

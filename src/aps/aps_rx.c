@@ -46,20 +46,12 @@ bool aps_hdrParse(aps_hdr_t *h, const u8 *p, u8 len)
 	h->fc = p[0];
 	type = (u8)APS_FC_TYPE(h->fc);
 
-	if (type == APS_FC_CMD) {
-		if (len < 3) {
+	if (type == APS_FC_CMD || (type == APS_FC_ACK && (h->fc & APS_FC_ACKFMT))) {
+		if (len < (type == APS_FC_CMD ? 3 : 2)) {
 			return FALSE;
 		}
 		h->counter = p[1];
-		h->hdrLen = 2; /* the identifier is payload, see aps_int.h */
-		return TRUE;
-	}
-	if (type == APS_FC_ACK && (h->fc & APS_FC_ACKFMT)) {
-		if (len < 2) {
-			return FALSE;
-		}
-		h->counter = p[1];
-		h->hdrLen = 2;
+		h->hdrLen = 2; /* a command identifier is payload, see aps_int.h */
 		return TRUE;
 	}
 	if (type == APS_FC_INTERPAN) {
