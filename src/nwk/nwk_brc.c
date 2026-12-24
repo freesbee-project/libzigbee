@@ -24,6 +24,7 @@
 #include "nwk_ctx.h"
 #include "nwk_nib.h"
 #include "nwk_neighbor.h"
+#include "aps_stackUse.h"
 #include "nwk_addr_map.h"
 
 /* Granularity of the timer that serves the router records. The relay jitter
@@ -390,6 +391,7 @@ static void brcAcceptRelay(u8 i, const nwk_rx_t *rx)
 	tl_zb_normal_neighbor_entry_t *child = nwk_childGet(rx->macSrc);
 	bool fromChild = child != NULL && child->deviceType == NWK_DEVICE_TYPE_ED;
 	bool group = rx->hdr.frameControl.multicastFlg != 0;
+	bool member = group && aps_group_search_by_addr(rx->hdr.dstAddr) != NULL;
 	bool relay = rx->hdr.radius > 1;
 	bool toSleepy = rx->hdr.dstAddr == NWK_BROADCAST_ALL_DEVICES &&
 			tl_zbNeighborTableChildEDNumGet() > 0;
@@ -398,8 +400,9 @@ static void brcAcceptRelay(u8 i, const nwk_rx_t *rx)
 	/* A neighbour that sent the frame has it: its acknowledgement. */
 	brcNoteRelay(i, rx->macSrc);
 
-	/* Groups are relayed by the non-member radius (nwk-routing.md 7.5). */
-	if (group && rx->hdr.mcastControl.nonmemberRadius == 0) {
+	/* Outside the group the non-member radius limits the relay; a member
+	 * restores it (nwk-routing.md 7.5, R22 3.6.6.3). */
+	if (group && !member && rx->hdr.mcastControl.nonmemberRadius == 0) {
 		relay = FALSE;
 	}
 	if (!relay && !toSleepy) {
@@ -415,7 +418,10 @@ static void brcAcceptRelay(u8 i, const nwk_rx_t *rx)
 	h.srcRouteSubframe.relayList = NULL;
 	if (relay) {
 		h.radius--;
-		if (group && h.mcastControl.nonmemberRadius != BRC_NONMEMBER_UNLIMITED) {
+		if (member) {
+			h.mcastControl.multicastMode = 1;
+			h.mcastControl.nonmemberRadius = h.mcastControl.maxNonmemberRadius;
+		} else if (group && h.mcastControl.nonmemberRadius != BRC_NONMEMBER_UNLIMITED) {
 			h.mcastControl.nonmemberRadius--;
 		}
 	}
