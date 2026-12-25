@@ -670,7 +670,9 @@ static int channelApplyCb(void *arg)
 static void channelChangeLater(u8 ch, u32 ms)
 {
 	chgChannel = ch;
-	zbi_timerStart(&chgEvt, channelApplyCb, ms);
+	if (!zbi_timerStart(&chgEvt, channelApplyCb, ms)) {
+		(void)channelApplyRun(); /* at once instead */
+	}
 }
 #endif
 

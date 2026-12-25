@@ -312,6 +312,9 @@ void nwk_secondTick(void)
 	nwk_routeSecondTick();
 	nwk_parentSecondTick();
 	nwk_pendSecondTick();
+	nwk_linkSecondTick();
 #endif
 	nwk_brcSecondTick();
+	nwk_joinSecondTick();
+	nwk_conflictSecondTick();
 }

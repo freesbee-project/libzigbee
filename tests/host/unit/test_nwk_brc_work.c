@@ -127,5 +127,20 @@ int main(void)
 	/* The relay and the child copy, then two repeats three ticks apart. */
 	CHECK(toAll == 3 && toChild == 1 && held == 0);
 	CHECK(ticks == 6);
+
+	/* No timer in the pool when a broadcast is taken: the repeats start
+	 * with the next second. */
+	t_poolFull = 1;
+	rx.hdr.seqNum = 10;
+	toAll = 0;
+	CHECK(nwk_brcReceive(&rx));
+	CHECK(t_running() == NULL);
+	t_poolFull = 0;
+	nwk_brcSecondTick();
+	CHECK(t_running() != NULL);
+	for (ticks = 0; t_running() != NULL && ticks < 100; ticks++) {
+		t_expire(t_running());
+	}
+	CHECK(toAll == 3 && held == 0);
 	return t_failed != 0;
 }

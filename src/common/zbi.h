@@ -44,7 +44,9 @@ void zbi_inc32(void *counter);
 	(sizeof g_sysDiags.m == sizeof(u16) ? zbi_inc16(&g_sysDiags.m) : zbi_inc32(&g_sysDiags.m))
 
 /* Timers held only while they run (zb_timer.c). */
-void zbi_timerStart(ev_timer_event_t **t, ev_timer_callback_t cb, u32 ms);
+/* FALSE when the pool has no timer: the callback will not come, and the owner
+ * must fail its service or try again from the one-second tick. */
+bool zbi_timerStart(ev_timer_event_t **t, ev_timer_callback_t cb, u32 ms);
 void zbi_timerStop(ev_timer_event_t **t);
 int zbi_timerNext(ev_timer_event_t **t, int next);
 

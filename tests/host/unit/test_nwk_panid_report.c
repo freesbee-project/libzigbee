@@ -53,5 +53,21 @@ int main(void)
 	nwk_panIdBeacon(0x1111, theirs);
 	t_expire(t_running());
 	CHECK(reports == 2);
+
+	/* No timer in the pool for the window: it starts with the next second,
+	 * and the conflict is still reported. */
+	nwk_conflictClear();
+	t_poolFull = 1;
+	g_zbNwkCtx.joined = 1;
+	nwk_panIdBeacon(0x1111, theirs);
+	nwk_panIdBeacon(0x1111, theirs);
+	CHECK(t_running() == NULL);
+	t_poolFull = 0;
+	nwk_conflictSecondTick();
+	CHECK(t_running() != NULL);
+	nwk_panIdBeacon(0x1111, theirs);
+	nwk_panIdBeacon(0x1111, theirs);
+	t_expire(t_running());
+	CHECK(reports == 3);
 	return t_failed != 0;
 }

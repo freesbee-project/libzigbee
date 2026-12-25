@@ -222,7 +222,9 @@ static void devAnnounceConfirmed(u8 status)
 	}
 #if ZB_ED_ROLE
 	if (af_nodeDescStackRevisionGet() > 20) {
-		zbi_timerStart(&edTimeoutEvt, edTimeoutCb, ENDDEV_TIMEOUT_REQ_MS);
+		if (!zbi_timerStart(&edTimeoutEvt, edTimeoutCb, ENDDEV_TIMEOUT_REQ_MS)) {
+			(void)edTimeoutRun(); /* at once instead */
+		}
 	}
 #endif
 }

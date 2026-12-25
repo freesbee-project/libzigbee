@@ -103,6 +103,21 @@ void ev_unon_timer(ev_timer_event_t *e)
 {
 }
 
+/* The pool of timers: full, or one slot. */
+static bool poolFull;
+static ev_timer_event_t slot;
+static bool slotTaken;
+
+ev_timer_event_t *ev_timer_taskPost(ev_timer_callback_t cb, void *arg, u32 ms)
+{
+	if (poolFull) {
+		return NULL;
+	}
+	slot.period = ms;
+	slotTaken = TRUE;
+	return &slot;
+}
+
 static tl_zb_addition_neighbor_entry_t cand;
 static zb_buf_t req, in;
 
@@ -189,5 +204,17 @@ int main(void)
 	state();
 	CHECK(saw("ch20 map 1000 44 add t1 l0 d2 i3 r0 rx1 cnf 0 3335 ch20 00 "
 		  "| nib 3335 2222 d0 u0 00 mac 3335 2222 c1000 44 chg0 st0 u0 "));
+
+	/* No timer in the pool for the response wait: the tick starts it, so
+	 * the wait ends. */
+	start(NLME_REJOIN_METHOD_REJOIN, 0x7777);
+	poolFull = TRUE;
+	waitTimerStart(500, 0);
+	g_join.phase = JP_RSP_WAIT;
+	nwk_joinSecondTick();
+	CHECK(!slotTaken);
+	poolFull = FALSE;
+	nwk_joinSecondTick();
+	CHECK(slotTaken);
 	return t_failed != 0;
 }

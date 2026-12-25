@@ -41,6 +41,11 @@ void zdo_devAnnounce(void);
 void zdo_pollStop(void);
 /* The period polling runs at, 0 when it does not run. */
 u32 zdo_pollPeriod(void);
+/* Start again what the pool gave no timer for. */
+void zdo_leaveSecondTick(void);
+#if ZB_COORDINATOR_ROLE
+void zdp_edbSecondTick(void);
+#endif
 void zdo_pollStart(u32 periodMs); /* zdo_leave.c */
 /* zdp_mgmt.c: an energy scan of a Mgmt_NWK_Update. TRUE: buf was taken. */
 bool zdo_nwkUpdateScanCnf(void *buf);

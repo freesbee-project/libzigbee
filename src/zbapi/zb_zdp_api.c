@@ -430,7 +430,9 @@ static int ownChannelCb(void *arg)
 static void ownChannelLater(u32 mask)
 {
 	ownChannelMask = mask;
-	zbi_timerStart(&ownChannelEvt, ownChannelCb, ZBAPI_OWN_CHANNEL_MS);
+	if (!zbi_timerStart(&ownChannelEvt, ownChannelCb, ZBAPI_OWN_CHANNEL_MS)) {
+		(void)ownChannelRun(); /* at once instead */
+	}
 }
 #endif
 

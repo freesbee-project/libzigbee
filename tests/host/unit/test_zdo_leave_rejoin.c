@@ -78,5 +78,20 @@ int main(void)
 	startSts = ZDO_SUCCESS;
 	t_expire(t);
 	CHECK(starts == 2 && erased == 0 && t_running() == NULL);
+
+	/* No timer in the pool for the end of the membership: the tick starts
+	 * it, and the rejoin goes on. */
+	t_poolFull = 1;
+	g_zbNwkCtx.joined = 1;
+	buf.hdr.leaveRejoin = 1;
+	zdo_nlmeLeaveCnf(&buf);
+	CHECK(t_running() == NULL);
+	zdo_leaveSecondTick();
+	CHECK(t_running() == NULL);
+	t_poolFull = 0;
+	zdo_leaveSecondTick();
+	CHECK(t_running() != NULL);
+	t_expire(t_running());
+	CHECK(starts == 3);
 	return t_failed != 0;
 }

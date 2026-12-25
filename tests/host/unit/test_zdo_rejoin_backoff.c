@@ -7,6 +7,7 @@
 #include "zbi.h"
 #include "zdo_int.h"
 #include "zdo_if.h"
+#include "zbi_tick.h"
 #include "test.h"
 #include "fake_timer.h"
 
@@ -28,8 +29,11 @@ static void startCnf(zdo_start_device_confirm_t *c)
 	reports++;
 }
 
+static int discovered;
+
 static void discDone(void)
 {
+	discovered++;
 }
 
 /* The confirm of the join in flight, a failure. */
@@ -154,5 +158,34 @@ int main(void)
 	CHECK(t_running() == NULL);
 	CHECK(zdo_ifZdoNwkManagerIdle());
 	CHECK(reports == 0 && !g_zbNwkCtx.joined);
+
+	/* No timer in the pool. The back off: the tick starts what was owed. */
+	backoffTime = 30;
+	t_poolFull = 1;
+	CHECK(zdo_nwkRejoinWithBackOff(1ul << 11, 3) == ZDO_SUCCESS);
+	CHECK(t_running() == NULL);
+	t_poolFull = 0;
+	zdo_secondTick();
+	CHECK(t_running() != NULL);
+	zdo_nwkRejoinWithBackOffStop();
+	joinFails();
+	zdo_secondTick();
+	CHECK(t_running() == NULL);
+
+	/* The discovery: the next scan is made on the tick, and it ends. */
+	CHECK(zdo_nwkDiscoveryStart(&disc, discDone) == ZDO_SUCCESS);
+	t_poolFull = 1;
+	{
+		static zb_buf_t b;
+
+		zdo_nlmeDiscoveryCnf(&b);
+		CHECK(t_running() == NULL);
+		t_poolFull = 0;
+		discovered = 0;
+		zdo_secondTick();
+		zdo_nlmeDiscoveryCnf(&b);
+		CHECK(discovered == 1);
+	}
+	CHECK(zdo_ifZdoNwkManagerIdle());
 	return t_failed != 0;
 }

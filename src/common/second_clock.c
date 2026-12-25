@@ -19,6 +19,10 @@ static int secondClockCb(void *arg)
 
 	aps_secondTick();
 	nwk_secondTick();
+	zdo_secondTick();
+#if !ZB_COORDINATOR_ROLE
+	ss_keySecondTick();
+#endif
 #if ZB_ROUTER_ROLE
 	mac_secondTick();
 	gp_secondTick();

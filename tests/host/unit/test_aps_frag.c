@@ -332,8 +332,25 @@ static void rejected(void)
 	CHECK(saw("free\n") && w_timer(TRUE) == NULL);
 }
 
+/* No timer in the pool: the sender confirms with an error, the receiver does
+ * not start a reassembly it could never drop. */
+static void noTimer(void)
+{
+	fresh();
+	t_poolFull = 1;
+	CHECK(request(APS_SHORT_DSTADDR_WITHEP, 0x1111, FALSE, 8) == 0);
+	CHECK(saw(" st185"));
+	CHECK(w_evBufs == 0 && t_running() == NULL);
+	CHECK(request(APS_SHORT_DSTADDR_WITHEP, 0x1111, FALSE, 8) == 0); /* not busy */
+	fresh();
+	w_block(0x2222, 1, 1, 2, 4);
+	CHECK(w_evBufs == 0 && w_bufs == 0 && t_running() == NULL);
+	t_poolFull = 0;
+}
+
 int main(void)
 {
+	noTimer();
 	refused();
 	sender();
 	failures();

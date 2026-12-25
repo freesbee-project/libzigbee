@@ -28,6 +28,7 @@ static u8 parentFails;
 static ev_timer_event_t *leaveEvt; /* end of the membership after a leave */
 static bool leaveRejoin;           /* the leave being finished asks for rejoin */
 static bool leaveRetrying;         /* its rejoin has not started yet */
+static bool leaveOwed;             /* the pool gave no timer for the end */
 
 /* The mask of the channel the device is on; 0 when it is out of range. */
 static u32 ownChannelMask(void)
@@ -291,6 +292,13 @@ static int leaveEnd(void *arg)
 	return zbi_timerNext(&leaveEvt, leaveEndRun());
 }
 
+void zdo_leaveSecondTick(void)
+{
+	if (leaveOwed) {
+		leaveOwed = !zbi_timerStart(&leaveEvt, leaveEnd, leaveDelayMs());
+	}
+}
+
 /* NLME-LEAVE.confirm. For this device: stop the manager and polling, and end
  * the membership after the delay. For another device: forget it unless the
  * command got through. */
@@ -318,7 +326,7 @@ void zdo_nlmeLeaveCnf(void *buf)
 	zdo_pollStop();
 	leaveRejoin = rejoin;
 	leaveRetrying = FALSE;
-	zbi_timerStart(&leaveEvt, leaveEnd, leaveDelayMs());
+	leaveOwed = !zbi_timerStart(&leaveEvt, leaveEnd, leaveDelayMs());
 	zb_buf_free(b);
 }
 

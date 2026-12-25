@@ -188,7 +188,9 @@ static void sendUpdateDevice(const u8 *ext, u16 shortAddr, u8 status)
 	}
 	memcpy(s_updCmd, cmd, SS_UD_LEN);
 	s_updPending = TRUE;
-	zbi_timerStart(&s_updTimer, updSecondCb, SS_UPDATE_COPY_MS);
+	if (!zbi_timerStart(&s_updTimer, updSecondCb, SS_UPDATE_COPY_MS)) {
+		(void)updSecondRun(); /* at once instead */
+	}
 }
 #endif /* !ZB_COORDINATOR_ROLE */
 

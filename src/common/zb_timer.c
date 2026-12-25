@@ -30,10 +30,11 @@ void zbi_timerStop(ev_timer_event_t **t)
 	}
 }
 
-void zbi_timerStart(ev_timer_event_t **t, ev_timer_callback_t cb, u32 ms)
+bool zbi_timerStart(ev_timer_event_t **t, ev_timer_callback_t cb, u32 ms)
 {
 	zbi_timerStop(t);
 	*t = ev_timer_taskPost(cb, NULL, ms);
+	return *t != NULL;
 }
 
 /* What a callback of *t returns. A negative value ends the timer, so the

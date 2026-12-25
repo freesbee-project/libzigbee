@@ -95,7 +95,11 @@ void gpSwitchToTransmitChannel(u8 operationChannel, u8 tempMasterTxChannel)
 	g_gpBaseCtx.gpOperationalChannel = (u8)(operationChannel + GP_CHANNEL_BASE);
 	tl_zbMacChannelSet((u8)(tempMasterTxChannel + GP_CHANNEL_BASE));
 	/* A new call restarts the period. */
-	zbi_timerStart(&gpChannelEvt, gpTransmitChannelExpire, GP_TRANSMIT_CHANNEL_MS);
+	if (!zbi_timerStart(&gpChannelEvt, gpTransmitChannelExpire, GP_TRANSMIT_CHANNEL_MS)) {
+		/* Without the timer the channel would not come back. */
+		(void)gpTransmitChannelExpireRun();
+		return;
+	}
 	g_gpBaseCtx.transmitChannelTimeoutEvt = gpChannelEvt;
 }
 

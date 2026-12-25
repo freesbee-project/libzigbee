@@ -582,3 +582,19 @@ void nwk_panIdStartCnf(zb_buf_t *buf)
 }
 
 #endif /* ZB_ROUTER_ROLE */
+
+void nwk_conflictSecondTick(void)
+{
+	/* What the pool had no timer for is waited for from now. */
+	if (g_zbNwkCtx.panidUpdateRecv && panChgTimer == NULL) {
+		panChangeSchedule(g_zbNwkCtx.new_panid);
+	}
+#if ZB_ROUTER_ROLE
+	if (rptPending && rptTimer == NULL) {
+		reportFire();
+	}
+	if (g_zbNwkCtx.panIdConflict && !g_zbNwkCtx.panidUpdateRecv && panWinTimer == NULL) {
+		(void)zbi_timerStart(&panWinTimer, panWinCb, PAN_WINDOW_MS);
+	}
+#endif
+}

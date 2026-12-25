@@ -699,6 +699,13 @@ static void edbArm(void)
 	zbi_timerStart(&edbTimer, edbTimeout, ZDP_EDB_WAIT_MS);
 }
 
+void zdp_edbSecondTick(void)
+{
+	if (edbState != EDB_IDLE && edbTimer == NULL) {
+		edbArm();
+	}
+}
+
 /* Timer: the partner did not come, or a step got no response. */
 static int edbTimeoutRun(void)
 {

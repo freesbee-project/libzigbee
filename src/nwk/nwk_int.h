@@ -224,6 +224,12 @@ bool nwk_brcReceive(const nwk_rx_t *rx);
 /* TRUE when a record of this broadcast exists. */
 bool nwk_brcKnown(u16 src, u8 seq);
 void nwk_brcSecondTick(void);
+/* Each starts again a timer that the pool refused. */
+#if ZB_ROUTER_ROLE
+void nwk_linkSecondTick(void);
+#endif
+void nwk_joinSecondTick(void);
+void nwk_conflictSecondTick(void);
 void nwk_brcClear(void);
 
 /* ---- parent and child helpers ------------------------------------------ */

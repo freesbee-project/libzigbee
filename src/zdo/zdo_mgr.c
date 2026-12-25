@@ -18,7 +18,8 @@
 #define MGR_ADDR_ROUTERS_COORD 0xfffcu
 #define MGR_JITTER_MS          1000u /* rejoin start jitter is 0..999 ms */
 #define MGR_POLL_FIRST_MS      500u  /* first ED poll after a join */
-#define MGR_RETRY_MS           10u   /* a missing buffer or a refused request */
+#define MGR_TICK_MS            1000u
+#define MGR_RETRY_MS           10u /* a missing buffer or a refused request */
 
 /* Procedure in progress (zdo.md 4.1). */
 typedef enum {
@@ -76,6 +77,9 @@ static struct {
 /* The timer of the back off, apart from mgrTmr: a discovery runs on that one
  * during a wait. */
 static ev_timer_event_t *rbTmr;
+/* The callback the pool had no timer for. A pointer, so that the tick does not
+ * link the back off into images that never use it. */
+static ev_timer_callback_t rbOwed;
 
 /* ---- helpers ------------------------------------------------------------ */
 
@@ -123,8 +127,14 @@ static void tmStart(ev_timer_callback_t cb, u32 ms)
 static void rbStop(void)
 {
 	zbi_timerStop(&rbTmr);
+	rbOwed = NULL;
 	rb.endPending = FALSE;
 	rb.waiting = FALSE;
+}
+
+static void rbArm(ev_timer_callback_t cb, u32 ms)
+{
+	rbOwed = zbi_timerStart(&rbTmr, cb, ms) ? NULL : cb;
 }
 
 /* A request is accepted: it ends a back off that waits. */
@@ -706,7 +716,7 @@ static void rbAttempt(void)
 	}
 	rb.fastLeft--;
 	if (rb.fastLeft > 0) {
-		zbi_timerStart(&rbTmr, rbAttemptCb, (u32)rb.period * 1000u);
+		rbArm(rbAttemptCb, (u32)rb.period * 1000u);
 		return;
 	}
 	if (rb.period == 0) {
@@ -714,7 +724,7 @@ static void rbAttempt(void)
 		rbPhaseEnd();
 		return;
 	}
-	zbi_timerStart(&rbTmr, rbPhaseCb, (u32)rb.period * 1000u);
+	rbArm(rbPhaseCb, (u32)rb.period * 1000u);
 }
 
 /* End of a fast phase: the backoff wait or the end of the procedure. */
@@ -740,7 +750,7 @@ static void rbPhaseEnd(void)
 		rb.n++;
 	}
 	rb.waiting = TRUE;
-	zbi_timerStart(&rbTmr, rbBackoffCb, wait * 1000u);
+	rbArm(rbBackoffCb, wait * 1000u);
 }
 
 static void rbFastStart(void)
@@ -806,7 +816,7 @@ zdo_status_t zdo_nwkRejoinWithBackOff(u32 scanChannels, u8 scanDuration)
 	if (jitter == 0) {
 		rbFastStart();
 	} else {
-		zbi_timerStart(&rbTmr, rbBackoffCb, jitter);
+		rbArm(rbBackoffCb, jitter);
 	}
 	return ZDO_SUCCESS;
 }
@@ -915,6 +925,27 @@ void zdo_nlmeJoinInd(void *buf)
 	ss_deviceJoined(&info);
 }
 #endif /* ZB_ROUTER_ROLE */
+
+/* ---- one-second tick ---------------------------------------------------- */
+
+/* A wait whose timer the pool refused is started again (again in a second if
+ * it is refused once more). */
+void zdo_secondTick(void)
+{
+	if (proc == PROC_KEYWAIT && mgrTmr == NULL) {
+		tmStart(keyCb, TRANSPORT_NETWORK_KEY_WAIT_TIME);
+	}
+	if (disc.active && mgrTmr == NULL && !(inFlight & INFL_DISC)) {
+		(void)discTimerCb(NULL);
+	}
+	if (rbOwed != NULL) {
+		rbArm(rbOwed, MGR_TICK_MS);
+	}
+	zdo_leaveSecondTick();
+#if ZB_COORDINATOR_ROLE
+	zdp_edbSecondTick();
+#endif
+}
 
 /* ---- queries ------------------------------------------------------------ */
 

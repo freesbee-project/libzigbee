@@ -617,6 +617,9 @@ void nwk_brcSecondTick(void)
 		}
 #if ZB_ROUTER_ROLE
 		busy = brcWork(i);
+		if (busy) {
+			brcArm(); /* the pool may have had no timer */
+		}
 #endif
 		/* A record whose frame is still being repeated stays. */
 		if (r->expirationTime == 0 && !busy) {

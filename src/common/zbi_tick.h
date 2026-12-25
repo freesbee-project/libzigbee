@@ -9,6 +9,10 @@
 void aps_secondTick(void); /* all: acknowledgement wait, duplicate ageing;
 			    * router/coordinator: parent announce countdown */
 void nwk_secondTick(void); /* all (nwk.md 6) */
+void zdo_secondTick(void); /* all: timers the pool refused */
+#if !ZB_COORDINATOR_ROLE
+void ss_keySecondTick(void); /* the timer of the key under negotiation */
+#endif
 #if ZB_ROUTER_ROLE
 void mac_secondTick(void); /* indirect transaction expiry */
 void gp_secondTick(void);  /* duplicate retention */

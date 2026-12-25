@@ -45,13 +45,16 @@ void ev_unon_timer(ev_timer_event_t *e)
 	}
 }
 
+/* Set to have the pool give no timer. */
+static int t_poolFull;
+
 /* A slot of the pool that no running timer has. */
 ev_timer_event_t *ev_timer_taskPost(ev_timer_callback_t cb, void *arg, u32 ms)
 {
 	static ev_timer_event_t pool[T_TIMERS];
 	int i;
 
-	for (i = 0; i < T_TIMERS; i++) {
+	for (i = 0; i < T_TIMERS && !t_poolFull; i++) {
 		if (t_timerSlot(&pool[i]) < 0 && !pool[i].isBusy) {
 			pool[i].cb = cb;
 			pool[i].data = arg;

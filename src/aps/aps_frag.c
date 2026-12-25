@@ -169,7 +169,9 @@ static int stepCb(void *arg);
 static void scheduleStep(void)
 {
 	tx.waiting = FALSE;
-	zbi_timerStart(&txEvt, stepCb, (u32)interframeMs());
+	if (!zbi_timerStart(&txEvt, stepCb, (u32)interframeMs())) {
+		txFinish(APS_STATUS_INTERNAL_BUF_FULL);
+	}
 }
 
 /* One block per interframe delay, then the acknowledgement wait; when that runs
@@ -396,7 +398,9 @@ u8 apsDataFragmentRequest(aps_data_req_t *dataReq, u8 *asdu, u16 length)
 	tx.retries = APS_MAX_FRAME_RETRIES;
 	tx.radius = dataReq->radius;
 
-	zbi_timerStart(&txEvt, stepCb, 1);
+	if (!zbi_timerStart(&txEvt, stepCb, 1)) {
+		txFinish(APS_STATUS_INTERNAL_BUF_FULL);
+	}
 	return 0;
 }
 
@@ -435,11 +439,11 @@ static int rxTimeoutCb(void *arg)
 	return zbi_timerNext(&rxEvt, rxTimeoutRun());
 }
 
-static void rxArm(void)
+static bool rxArm(void)
 {
 	u32 ms = (u32)APS_MAX_FRAME_RETRIES * (u32)APS_ACK_EXPIRY * 1000u;
 
-	zbi_timerStart(&rxEvt, rxTimeoutCb, ms);
+	return zbi_timerStart(&rxEvt, rxTimeoutCb, ms);
 }
 
 static void rxDeliver(void)
@@ -490,8 +494,13 @@ static bool rxStart(const aps_data_ind_t *ind, const aps_hdr_t *h)
 	rx.winSize = apsWindow();
 	rx.winAcked = FALSE;
 	rx.got = 0;
-	/* The sender may vanish before anything is acknowledged. */
-	rxArm();
+	/* The sender may vanish before anything is acknowledged. Without the
+	 * timer the reassembly would be held for ever: it is not started. The
+	 * later restarts of a running timer cannot fail. */
+	if (!rxArm()) {
+		(void)rxTimeoutRun();
+		return FALSE;
+	}
 	return TRUE;
 }
 

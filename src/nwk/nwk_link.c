@@ -24,6 +24,7 @@
 #define LNK_JITTER_MS    256u
 
 static ev_timer_event_t *linkTimer;
+static bool linkOn; /* link status is to be sent periodically */
 
 static u32 linkPeriodMs(void)
 {
@@ -50,6 +51,7 @@ static int linkTimerCb(void *arg)
 
 void tl_zbNwkLinkStatusStop(void)
 {
+	linkOn = FALSE;
 	zbi_timerStop(&linkTimer);
 }
 
@@ -58,7 +60,16 @@ void tl_zbNwkLinkStatusStart(void)
 	tl_zbNwkLinkStatusStop();
 	tl_zbNwkSendLinkStatus();
 	if (g_zbNIB.linkStatusPeriod != 0) {
-		zbi_timerStart(&linkTimer, linkTimerCb, linkPeriodMs());
+		linkOn = TRUE;
+		nwk_linkSecondTick();
+	}
+}
+
+/* Starts the period timer, also again after the pool refused it. */
+void nwk_linkSecondTick(void)
+{
+	if (linkOn && linkTimer == NULL && g_zbNIB.linkStatusPeriod != 0) {
+		(void)zbi_timerStart(&linkTimer, linkTimerCb, linkPeriodMs());
 	}
 }
 

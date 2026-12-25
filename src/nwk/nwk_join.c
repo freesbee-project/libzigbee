@@ -293,6 +293,16 @@ static void joinPollSend(void)
 	}
 }
 
+/* The response wait goes on when the pool had no timer for it. */
+void nwk_joinSecondTick(void)
+{
+	if (g_join.active && g_join.phase == JP_RSP_WAIT && g_waitEvt == NULL) {
+		u32 ms = waitPeriod();
+
+		(void)zbi_timerStart(&g_waitEvt, joinWaitCb, ms != 0 ? ms : 1);
+	}
+}
+
 static int joinWaitCb(void *data)
 {
 	int again = -1;

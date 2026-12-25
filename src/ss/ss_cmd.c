@@ -169,6 +169,14 @@ static void devKeyTimerStart(void)
 	g_ssDevKeyPair.pTimeoutEvt = ss_devKeyTimer;
 }
 
+void ss_keySecondTick(void)
+{
+	/* Without its timer the key would be pending for ever. */
+	if (g_ssDevKeyPair.keyPair.used && ss_devKeyTimer == NULL) {
+		devKeyTimerStart();
+	}
+}
+
 /* The key under negotiation was not confirmed in time (ss.md 8.1). */
 static int devKeyTimeoutRun(void)
 {
