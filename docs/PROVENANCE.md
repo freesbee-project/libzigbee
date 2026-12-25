@@ -81,6 +81,7 @@ library, the port, the audits, the port notes or a disassembly.
 | end device flash reduction (E1-E3) | coordinator | `docs/spec/size-hints.md`, `nwk*.md`, `mac.md`, open SDK headers and samples, host tests, emulator runs |
 | denser APS fragmentation and inter-PAN | coordinator | `aps.md`, open SDK headers, the previous code of this repository, compiler output for our own sources, host tests, emulator runs (vendor archives as a black box) |
 | RAM and code density (size-hints-2.md, density-budgets.md part 1) | coordinator | `docs/spec/size-hints-2.md` and the draft patches beside the repository, `density-budgets.md` part 1, open SDK sources, compiler output for our own sources, host tests, emulator runs (vendor archives as a black box) |
+| TLSR8269 build, free-RAM check, stack depth | coordinator | open SDK sources and boot files, `-S` output of our own and the open SDK sources, symbol names of our own images, emulator runs; `platform/chip_826x/*.h` and `board_826x_dongle.h` added to `src/sdk/` verbatim; vendor archives linked for the total free RAM only |
 
 Hashes of the annex C test vectors were added to
 `scripts/cleanroom/public_keys.txt` after checking that each value occurs in the

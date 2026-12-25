@@ -17,6 +17,10 @@ Joining and first application data work in the emulator, also with vendor peers.
 `-fshort-wchar`. Everything linked with the library must agree; for the SDK
 samples pass `ABI=` to their Makefile.
 
+`-DZB_CHIP=826x` builds for the TLSR8269 (32 KB of SRAM) instead of the
+TLSR8258; pass `CHIP=826x` to the Makefile of the SDK samples.
+`scripts/size.sh` builds both and checks the free RAM of the 826x images.
+
 ## Test
 
     scripts/check_exports.sh <toolchain>/bin/tc32-elf-nm build

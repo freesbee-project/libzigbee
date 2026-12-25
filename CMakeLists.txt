@@ -35,11 +35,23 @@ if(NOT STACK_SOURCES)
   message(FATAL_ERROR "No stack sources under src/ yet")
 endif()
 
+# The chip decides the SDK headers and the table sizes of zb_config.h.
+set(ZB_CHIP 8258 CACHE STRING "Telink chip family: 8258 or 826x")
+if(ZB_CHIP STREQUAL "8258")
+  set(CHIP_DEFS MCU_CORE_8258=1 MCU_STARTUP_8258=1)
+  set(CHIP_INCLUDES ${SDK}/platform/chip_8258)
+elseif(ZB_CHIP STREQUAL "826x")
+  set(CHIP_DEFS MCU_CORE_826x=1 CHIP_8269=1)
+  set(CHIP_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/src/chip/826x ${SDK}/platform/chip_826x)
+else()
+  message(FATAL_ERROR "ZB_CHIP must be 8258 or 826x, not ${ZB_CHIP}")
+endif()
+
 # The application directory supplies the stack_cfg.h that SDK headers include.
 set(SDK_INCLUDES
   ${SDK}/apps/sampleContactSensor
   ${SDK}/proj ${SDK}/proj/common ${SDK}/proj/os ${SDK}/proj/drivers
-  ${SDK}/platform ${SDK}/platform/chip_8258 ${SDK}/platform/services/b85m
+  ${SDK}/platform ${CHIP_INCLUDES} ${SDK}/platform/services/b85m
   ${SDK}/zigbee/common/includes ${SDK}/zigbee/aps ${SDK}/zigbee/af
   ${SDK}/zigbee/bdb/includes ${SDK}/zigbee/gp ${SDK}/zigbee/mac/includes
   ${SDK}/zigbee/nwk/includes ${SDK}/zigbee/ss ${SDK}/zigbee/zcl
@@ -68,7 +80,7 @@ function(add_stack role end_device router coordinator role_define)
   target_include_directories(zb_${role} SYSTEM PRIVATE ${SDK_INCLUDES})
   target_compile_options(zb_${role} PRIVATE ${ABI_FLAGS} ${CODE_FLAGS} ${WARN_FLAGS})
   target_compile_definitions(zb_${role} PRIVATE
-    MCU_CORE_8258=1 MCU_STARTUP_8258=1 NV_ENABLE=1 SECURITY_ENABLE=1
+    ${CHIP_DEFS} NV_ENABLE=1 SECURITY_ENABLE=1
     END_DEVICE=${end_device} ROUTER=${router} COORDINATOR=${coordinator}
     ${role_define}=1)
 endfunction()
