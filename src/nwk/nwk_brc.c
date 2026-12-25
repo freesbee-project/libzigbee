@@ -8,14 +8,14 @@
  * end device keeps its records in brcTab: it needs them only to suppress
  * duplicates, and it never relays.
  *
- * A router record keeps a copy of its frame in a buffer only while the frame
+ * A router record keeps a copy of its frame in a buffer, with the state of the
+ * work, only while the frame
  * has work left: a relay waiting for its jitter, repeats, or copies for
  * sleepy children. Each transmission is made from a new buffer, so the kept
  * buffer is released independently of what is sent. One timer serves all
  * records and runs only while some record has work.
  *
- * Fields of the SDK record that ZDO and applications read are set here; the
- * rest of the state of a router record is in brcPriv. */
+ * Fields of the SDK record that ZDO and applications read are set here. */
 #include "zbi.h"
 #include "zb_buffer.h"
 #include "tl_zb_mac.h"
@@ -115,13 +115,12 @@ static int brcFreeSlot(void)
 
 #if ZB_ROUTER_ROLE
 
-/* State of a router record that only NWK needs. The neighbours that relayed
- * the frame are in the SDK record: an event buffer at passiveAckAddr, held as
- * long as the record, with activeNum addresses. */
+/* The work of a router record, at the start of the buffer it keeps: its state
+ * lives as long as there is work, so a record itself holds one pointer. The
+ * payload in plain follows. The neighbours that relayed the frame are in the
+ * SDK record: an event buffer at passiveAckAddr, held as long as the record,
+ * with activeNum addresses. */
 typedef struct {
-	/* NULL when the record has no work; else the header of the copies,
-	 * followed by the payload in plain (brcHdr, brcPayload). */
-	zb_buf_t *keep;
 	u32 repeatMs; /* time to the next repeat */
 	u16 relayMs;  /* jitter left: a zb_random value, so 16 bits */
 	u8 len;
@@ -129,41 +128,45 @@ typedef struct {
 	bool relayPending; /* received frame waiting for its relay */
 	bool childPending; /* copies for sleepy children still to be made */
 	u8 repeatsLeft;
-	u8 childIdx; /* next neighbour table index for those copies */
-} _attribute_aligned_(4) brcPriv_t;
+	u8 childIdx;   /* next neighbour table index for those copies */
+	nwk_hdr_t hdr; /* of the copies */
+} _attribute_aligned_(4) brcJob_t;
 
 #define BRC_HEARD_SIZE (TL_ZB_NEIGHBOR_TABLE_NUM * sizeof(u16))
 
-static brcPriv_t brcPriv[NWK_BRC_TRANSTBL_NUM];
+/* NULL when a record has no work. */
+static zb_buf_t *brcBuf[NWK_BRC_TRANSTBL_NUM];
 
-/* A kept frame holds its header in the buffer too: the table stays small. */
-typedef char
-	brcKeepFits[sizeof(nwk_hdr_t) + NWK_ALLOC_LEN <= sizeof(((zb_buf_t *)0)->buf) ? 1 : -1];
+typedef char brcKeepFits[sizeof(brcJob_t) + NWK_ALLOC_LEN <= sizeof(((zb_buf_t *)0)->buf) ? 1 : -1];
 
-static nwk_hdr_t *brcHdr(const brcPriv_t *p)
+static brcJob_t *brcJob(u8 i)
 {
-	return (nwk_hdr_t *)p->keep->buf;
+	return (brcJob_t *)brcBuf[i]->buf;
 }
 
-static u8 *brcPayload(const brcPriv_t *p)
+static u8 *brcPayload(brcJob_t *p)
 {
-	return p->keep->buf + sizeof(nwk_hdr_t);
+	return (u8 *)(p + 1);
 }
 static ev_timer_event_t brcTimer;
 
 static void brcDropKeep(u8 i)
 {
-	if (brcPriv[i].keep != NULL) {
-		zb_buf_free(brcPriv[i].keep);
-		brcPriv[i].keep = NULL;
+	if (brcBuf[i] != NULL) {
+		zb_buf_free(brcBuf[i]);
+		brcBuf[i] = NULL;
 	}
 }
 
 /* A record has work while a relay, a repeat or a child copy is still due. */
 static bool brcWork(u8 i)
 {
-	const brcPriv_t *p = &brcPriv[i];
+	const brcJob_t *p;
 
+	if (brcBuf[i] == NULL) {
+		return FALSE;
+	}
+	p = brcJob(i);
 	return p->relayPending || p->repeatsLeft != 0 || p->childPending;
 }
 
@@ -171,7 +174,7 @@ static bool brcWork(u8 i)
  * nwk-routing.md 7.3 and not to groups. */
 static bool brcPaEnabled(u8 i)
 {
-	const nwk_hdr_t *h = brcHdr(&brcPriv[i]);
+	const nwk_hdr_t *h = &brcJob(i)->hdr;
 	u16 dst = h->dstAddr;
 
 	if (!NWK_BRC_PASSIVE_ACK_ENABLE || h->frameControl.multicastFlg) {
@@ -274,7 +277,7 @@ static bool brcSleepyChild(const tl_zb_normal_neighbor_entry_t *e)
  * and then nothing follows. */
 static bool brcKeep(u8 i, const nwk_hdr_t *h, const u8 *payload, u8 len, bool secure)
 {
-	brcPriv_t *p = &brcPriv[i];
+	brcJob_t *p;
 	zb_buf_t *buf;
 
 	if (len > NWK_ALLOC_LEN) {
@@ -285,10 +288,12 @@ static bool brcKeep(u8 i, const nwk_hdr_t *h, const u8 *payload, u8 len, bool se
 		return FALSE;
 	}
 	brcDropKeep(i);
-	p->keep = buf;
+	brcBuf[i] = buf;
+	p = brcJob(i);
+	memset(p, 0, sizeof *p);
 	p->len = len;
 	p->secure = secure;
-	*brcHdr(p) = *h;
+	p->hdr = *h;
 	memcpy(brcPayload(p), payload, len);
 	return TRUE;
 }
@@ -298,14 +303,15 @@ static bool brcKeep(u8 i, const nwk_hdr_t *h, const u8 *payload, u8 len, bool se
  * buffer. */
 static bool brcSendCopy(u8 i, u16 macDst)
 {
-	const brcPriv_t *p = &brcPriv[i];
+	brcJob_t *p;
 	zb_buf_t *buf;
 	nwk_frame_t f;
 	u8 *q;
 
-	if (p->keep == NULL) {
+	if (brcBuf[i] == NULL) {
 		return FALSE;
 	}
+	p = brcJob(i);
 	buf = zb_buf_allocate();
 	if (buf == NULL) {
 		return FALSE;
@@ -315,7 +321,7 @@ static bool brcSendCopy(u8 i, u16 macDst)
 
 	memset(&f, 0, sizeof f);
 	f.buf = buf;
-	f.hdr = *brcHdr(p);
+	f.hdr = p->hdr;
 	f.payload = q;
 	f.len = p->len;
 	f.handle = NWK_INTERNAL_DATA_RECEIVED_HANDLE; /* not own: the confirm frees it */
@@ -327,15 +333,13 @@ static bool brcSendCopy(u8 i, u16 macDst)
 /* Advance the work of one record by one tick. */
 static void brcTickOne(u8 i)
 {
-	brcPriv_t *p = &brcPriv[i];
+	brcJob_t *p;
 	brcRec_t *r = &BRC_TAB[i];
 
-	if (p->keep == NULL) {
-		p->relayPending = FALSE;
-		p->repeatsLeft = 0;
-		p->childPending = FALSE;
+	if (brcBuf[i] == NULL) {
 		return;
 	}
+	p = brcJob(i);
 
 	if (p->relayPending) {
 		if (p->relayMs > BRC_TICK_MS) {
@@ -408,7 +412,7 @@ static int brcTick(void *data)
 static void brcAcceptRelay(u8 i, const nwk_rx_t *rx)
 {
 	brcRec_t *r = &BRC_TAB[i];
-	brcPriv_t *p = &brcPriv[i];
+	brcJob_t *p;
 	tl_zb_normal_neighbor_entry_t *child = nwk_childGet(rx->macSrc);
 	bool fromChild = child != NULL && child->deviceType == NWK_DEVICE_TYPE_ED;
 	bool group = rx->hdr.frameControl.multicastFlg != 0;
@@ -450,6 +454,7 @@ static void brcAcceptRelay(u8 i, const nwk_rx_t *rx)
 	if (!brcKeep(i, &h, rx->payload, rx->payloadLen, rx->secured)) {
 		return;
 	}
+	p = brcJob(i);
 	if (relay) {
 		p->relayPending = TRUE;
 		/* No neighbour has the frame yet when a child sent it by unicast. */
@@ -475,7 +480,6 @@ static void brcRelease(u8 i)
 	if (BRC_TAB[i].passiveAckAddr != NULL) {
 		(void)ev_buf_free((u8 *)BRC_TAB[i].passiveAckAddr);
 	}
-	memset(&brcPriv[i], 0, sizeof brcPriv[i]);
 #endif
 	memset(&BRC_TAB[i], 0, sizeof BRC_TAB[i]);
 }
@@ -523,7 +527,6 @@ void nwk_brcSend(nwk_frame_t *f)
 
 #if ZB_ROUTER_ROLE
 	{
-		brcPriv_t *p = &brcPriv[i];
 		bool kids = f->hdr.dstAddr == NWK_BROADCAST_ALL_DEVICES &&
 			    tl_zbNeighborTableChildEDNumGet() > 0;
 
@@ -531,6 +534,8 @@ void nwk_brcSend(nwk_frame_t *f)
 		 * buffer the first transmission stands alone. */
 		if ((g_zbNIB.maxBroadcastRetries != 0 || kids) &&
 		    brcKeep((u8)i, &f->hdr, f->payload, f->len, (f->flags & NWK_TXF_SECURE) != 0)) {
+			brcJob_t *p = brcJob((u8)i);
+
 			p->repeatsLeft = g_zbNIB.maxBroadcastRetries;
 			p->repeatMs = brcPassiveMs();
 			p->childPending = kids;
