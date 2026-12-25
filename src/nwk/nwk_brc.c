@@ -115,23 +115,21 @@ static int brcFreeSlot(void)
 
 #if ZB_ROUTER_ROLE
 
-/* State of a router record that only NWK needs. */
+/* State of a router record that only NWK needs. The neighbours that relayed
+ * the frame are in the SDK record: an event buffer at passiveAckAddr, held as
+ * long as the record, with activeNum addresses. */
 typedef struct {
 	/* NULL when the record has no work; else the header of the copies,
 	 * followed by the payload in plain (brcHdr, brcPayload). */
 	zb_buf_t *keep;
-	/* Neighbours that relayed the frame: an event buffer held as long as
-	 * the record, passiveAckAddr of the SDK record points to it. */
-	u16 *heard;
-	u32 relayMs;  /* jitter left */
 	u32 repeatMs; /* time to the next repeat */
+	u16 relayMs;  /* jitter left: a zb_random value, so 16 bits */
 	u8 len;
 	bool secure;       /* transmissions are secured */
 	bool relayPending; /* received frame waiting for its relay */
-	u8 repeatsLeft;
 	bool childPending; /* copies for sleepy children still to be made */
-	u8 childIdx;       /* next neighbour table index for those copies */
-	u8 heardNum;
+	u8 repeatsLeft;
+	u8 childIdx; /* next neighbour table index for those copies */
 } _attribute_aligned_(4) brcPriv_t;
 
 #define BRC_HEARD_SIZE (TL_ZB_NEIGHBOR_TABLE_NUM * sizeof(u16))
@@ -211,17 +209,16 @@ static void brcArm(void)
 
 static void brcHeardAdd(u8 i, u16 shortAddr)
 {
-	brcPriv_t *p = &brcPriv[i];
+	brcRec_t *r = &BRC_TAB[i];
 	u8 k;
 
-	for (k = 0; k < p->heardNum; k++) {
-		if (p->heard[k] == shortAddr) {
+	for (k = 0; k < r->activeNum; k++) {
+		if (r->passiveAckAddr[k] == shortAddr) {
 			return;
 		}
 	}
-	if (p->heardNum < TL_ZB_NEIGHBOR_TABLE_NUM) {
-		p->heard[p->heardNum++] = shortAddr;
-		BRC_TAB[i].activeNum = p->heardNum;
+	if (r->activeNum < TL_ZB_NEIGHBOR_TABLE_NUM) {
+		r->passiveAckAddr[r->activeNum++] = shortAddr;
 	}
 }
 
@@ -240,7 +237,7 @@ static void brcNoteRelay(u8 i, u16 macSrc)
  * every repeat is made. */
 static bool brcAllHeard(u8 i)
 {
-	const brcPriv_t *p = &brcPriv[i];
+	const brcRec_t *r = &BRC_TAB[i];
 	u8 idx, cnt = tl_zbNeighborTableNumGet();
 	u8 k, known = 0;
 
@@ -257,8 +254,8 @@ static bool brcAllHeard(u8 i)
 		}
 		known++;
 		shortAddr = nwk_nbShort(e);
-		for (k = 0; k < p->heardNum && !found; k++) {
-			found = p->heard[k] == shortAddr;
+		for (k = 0; k < r->activeNum && !found; k++) {
+			found = r->passiveAckAddr[k] == shortAddr;
 		}
 		if (!found) {
 			return FALSE;
@@ -456,7 +453,7 @@ static void brcAcceptRelay(u8 i, const nwk_rx_t *rx)
 	if (relay) {
 		p->relayPending = TRUE;
 		/* No neighbour has the frame yet when a child sent it by unicast. */
-		p->relayMs = (rx->unicast && fromChild) ? 0 : brcJitter();
+		p->relayMs = (u16)((rx->unicast && fromChild) ? 0 : brcJitter());
 	}
 	if (toSleepy) {
 		p->childPending = TRUE;
@@ -475,8 +472,8 @@ static void brcRelease(u8 i)
 {
 #if ZB_ROUTER_ROLE
 	brcDropKeep(i);
-	if (brcPriv[i].heard != NULL) {
-		(void)ev_buf_free((u8 *)brcPriv[i].heard);
+	if (BRC_TAB[i].passiveAckAddr != NULL) {
+		(void)ev_buf_free((u8 *)BRC_TAB[i].passiveAckAddr);
 	}
 	memset(&brcPriv[i], 0, sizeof brcPriv[i]);
 #endif
@@ -491,11 +488,10 @@ static bool brcNewRecord(u8 i, u16 src, u8 seq)
 
 	brcRelease(i);
 #if ZB_ROUTER_ROLE
-	brcPriv[i].heard = (u16 *)ev_buf_allocate(BRC_HEARD_SIZE);
-	if (brcPriv[i].heard == NULL) {
+	r->passiveAckAddr = (u16 *)ev_buf_allocate(BRC_HEARD_SIZE);
+	if (r->passiveAckAddr == NULL) {
 		return FALSE;
 	}
-	r->passiveAckAddr = brcPriv[i].heard;
 #endif
 	r->srcAddr = src;
 	r->seqNum = seq;
