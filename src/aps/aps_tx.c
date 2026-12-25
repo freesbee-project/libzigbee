@@ -415,7 +415,8 @@ static void txStart(aps_tx_cache_list_t *e)
 	u16 nwk = 0;
 	u8 st;
 
-	if (!destShort(e, &nwk)) {
+	/* Only an IEEE address can be unknown; a group has no short address. */
+	if (e->dstAddrMode == APS_LONG_DSTADDR_WITHEP && !destShort(e, &nwk)) {
 		if (e->state != APX_TX_CACHE_STA_TODO) {
 			return; /* still waiting for the response */
 		}
@@ -1021,8 +1022,9 @@ static u8 bindDest(bindJob_t *job, const bind_dst_list *d, bool final)
 	bool first = job->next == 0;
 	u8 st;
 
-	r.dst_addr_mode = (d->dst_addr_mode == APS_BIND_DST_ADDR_GROUP) ? APS_SHORT_GROUPADDR_NOEP
-									: APS_LONG_DSTADDR_WITHEP;
+	/* The list has the modes of a request, group or IEEE address, not the
+	 * APS_BIND_DST_ADDR_* of the old table format. */
+	r.dst_addr_mode = d->dst_addr_mode;
 	r.aps_addr = d->aps_addr;
 	if (r.dst_addr_mode == APS_LONG_DSTADDR_WITHEP &&
 	    memcmp(r.aps_addr.dst_ext_addr, NIB_IEEE_ADDRESS(), sizeof(addrExt_t)) == 0) {
