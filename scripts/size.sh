@@ -14,7 +14,7 @@ LIMITS="
 sampleLight:router:188120:23284:5772
 sampleSwitch:ed:140284:12896:5504
 sampleContactSensor:ed:126860:12960:5504
-sampleGW:coordinator:169120:27460:5804
+sampleGW:coordinator:169408:26452:5804
 "
 
 # TLSR8269: least bytes from _end_bss_ to the end of SRAM, where the stack of
@@ -26,7 +26,7 @@ FREE_826X="
 sampleLight:2750
 sampleSwitch:7546
 sampleContactSensor:7530
-sampleGW:754
+sampleGW:1258
 "
 
 tc=$1

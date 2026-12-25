@@ -124,68 +124,12 @@ static bool ssTcCntNotified;
 #endif
 
 #if ZB_COORDINATOR_ROLE
-/* ---- incoming counters of unique pairs, in RAM (ss.md 4.2) ------------ */
-
-/* Parallel arrays: no padding and no flag octet per place. */
-#define PAIR_NONE 0xFF
-static addrExt_t pairAddr[TL_ZB_NWK_ADDR_MAP_NUM] _attribute_aligned_(4);
-static u32 pairCnt[TL_ZB_NWK_ADDR_MAP_NUM];
-static u8 pairUsed[(TL_ZB_NWK_ADDR_MAP_NUM + 7) / 8];
-
-static bool pairIsUsed(u8 i)
-{
-	return (pairUsed[i >> 3] >> (i & 7)) & 1;
-}
-
-static u8 pairCtrFind(const u8 *addr)
-{
-	u8 i;
-
-	for (i = 0; i < TL_ZB_NWK_ADDR_MAP_NUM; i++) {
-		if (pairIsUsed(i) && ssAddrEq(pairAddr[i], addr)) {
-			return i;
-		}
-	}
-	return PAIR_NONE;
-}
-
-static void pairCtrAdd(const u8 *addr, u32 counter)
-{
-	u8 p = pairCtrFind(addr);
-	u8 i;
-
-	if (p == PAIR_NONE) {
-		u16 used = 0;
-
-		for (i = 0; i < TL_ZB_NWK_ADDR_MAP_NUM; i++) {
-			if (pairIsUsed(i)) {
-				used++;
-			} else if (p == PAIR_NONE) {
-				p = i;
-			}
-		}
-		if (p == PAIR_NONE || used >= ssPairBound()) {
-			return;
-		}
-		memcpy(pairAddr[p], addr, EXT_ADDR_LEN);
-		pairUsed[p >> 3] |= (u8)(1 << (p & 7));
-	}
-	pairCnt[p] = counter;
-}
-
-static void pairCtrForget(const u8 *addr)
-{
-	u8 p = pairCtrFind(addr);
-
-	if (p != PAIR_NONE) {
-		pairUsed[p >> 3] &= (u8) ~(1 << (p & 7));
-	}
-}
-
-static void pairCtrReset(void)
-{
-	memset(pairUsed, 0, sizeof pairUsed);
-}
+/* The incoming counters of unique pairs are kept with the address records
+ * (ss.md 4.2, nwk_addr_map.c). A counter is remembered for a device without a
+ * record only by ss_pairCounterSet, for a frame it sent. */
+#define pairCtrAdd(addr, counter) nwk_pairCtrSet((addr), (counter), FALSE)
+#define pairCtrForget(addr)       nwk_pairCtrForget(addr)
+#define pairCtrReset()            nwk_pairCtrReset()
 #else
 /* A router and an end device keep no counters in RAM: the freshness check uses
  * the value of the NV record (ss.md 4.2). */
@@ -535,13 +479,13 @@ u16 ss_nodeMacAddrFromdevKeyPair(u16 start_idx, u8 num, u8 *validNum, addrExt_t 
 #if ZB_COORDINATOR_ROLE
 u32 ss_pairCounterGet(const u8 *addr)
 {
-	u8 p = pairCtrFind(addr);
 	ss_dev_pair_set_t rec;
 	u8 s;
 	u16 i;
+	u32 counter;
 
-	if (p != PAIR_NONE) {
-		return pairCnt[p];
+	if (nwk_pairCtrGet(addr, &counter)) {
+		return counter;
 	}
 	if (kpPosOf(addr, SS_UNIQUE_LINK_KEY, &s, &i, &rec)) {
 		pairCtrAdd(addr, rec.incomingFrameCounter);
@@ -552,7 +496,7 @@ u32 ss_pairCounterGet(const u8 *addr)
 
 void ss_pairCounterSet(const u8 *addr, u32 value)
 {
-	pairCtrAdd(addr, value);
+	nwk_pairCtrSet(addr, value, TRUE);
 }
 #endif
 
