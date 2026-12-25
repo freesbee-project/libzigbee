@@ -1,7 +1,9 @@
 /* SOURCES: src/zdo/zdo_mgr.c
  * ROLE: ed */
 /* The rejoin with back off goes on from its own timer callbacks: a timer that
- * is started again there must not be removed by the callback's return. */
+ * is started again there must not be removed by the callback's return. During
+ * a backoff wait the manager takes other requests, an accepted join ends the
+ * procedure, and only success is reported (zdo.md 4.6, zbapi.md). */
 #include "zbi.h"
 #include "zdo_int.h"
 #include "zdo_if.h"
@@ -17,6 +19,44 @@ zdo_appIndCb_t *zdoAppIndCbLst;
 zdo_attrCfg_t zdo_cfg_attributes;
 
 static int posted;
+static int reports;
+static u16 backoffTime = 30;
+static nlme_join_cnf_t joinCnf;
+
+static void startCnf(zdo_start_device_confirm_t *c)
+{
+	reports++;
+}
+
+static void discDone(void)
+{
+}
+
+/* The confirm of the join in flight, a failure. */
+static void joinFails(void)
+{
+	static zb_buf_t b;
+
+	memset(&joinCnf, 0, sizeof joinCnf);
+	joinCnf.status = 0xea;
+	memcpy(b.buf, &joinCnf, sizeof joinCnf);
+	zdo_nlmeJoinCnf(&b);
+}
+
+/* Runs the procedure up to its first backoff wait. */
+static void toWait(void)
+{
+	int i;
+
+	CHECK(zdo_nwkRejoinWithBackOff(1ul << 11, 3) == ZDO_SUCCESS);
+	for (i = 0; i < 6 && !(t_running() != NULL && t_running()->period == 30000); i++) {
+		t_expire(t_running());
+		if (i > 0) {
+			joinFails();
+		}
+	}
+	CHECK(t_running() != NULL && t_running()->period == 30000);
+}
 
 zb_buf_t *zb_buf_allocate(void)
 {
@@ -43,7 +83,7 @@ u16 zdo_af_get_rejoin_duration(void)
 
 u16 zdo_af_get_rejoin_backoff_time(void)
 {
-	return 30;
+	return backoffTime;
 }
 
 u16 zdo_af_get_max_rejoin_backoff_time(void)
@@ -53,8 +93,12 @@ u16 zdo_af_get_max_rejoin_backoff_time(void)
 
 int main(void)
 {
+	static zdo_appIndCb_t cbs;
+	nlme_nwkDisc_req_t disc;
 	int i;
 
+	cbs.zdpStartDevCnfCb = startCnf;
+	zdoAppIndCbLst = &cbs;
 	memset(aps_ib.aps_use_ext_panid, 0x11, sizeof aps_ib.aps_use_ext_panid);
 	CHECK(zdo_nwkRejoinWithBackOff(1ul << 11, 3) == ZDO_SUCCESS);
 	/* Attempt, attempt, end of the phase, backoff, attempt ... */
@@ -70,5 +114,45 @@ int main(void)
 			CHECK(t_running() != NULL && t_running()->period == 6000);
 		}
 	}
+	zdo_nwkRejoinWithBackOffStop();
+	joinFails();
+
+	/* A discovery during the wait: accepted, and the wait goes on. */
+	toWait();
+	CHECK(zdo_ifZdoNwkManagerIdle());
+	CHECK(zdo_nwkRejoinWithBackOff(1ul << 11, 3) == ZDO_INVALID_REQUEST);
+	zdo_cfg_attributes.config_nwk_scan_attempts = 2;
+	zdo_cfg_attributes.config_nwk_time_btwn_scans = 100;
+	memset(&disc, 0, sizeof disc);
+	disc.scanChannels = 1ul << 11;
+	disc.scanDuration = 3;
+	CHECK(zdo_nwkDiscoveryStart(&disc, discDone) == ZDO_SUCCESS);
+	zdo_nwkDiscoveryStop();
+	{
+		static zb_buf_t b;
+
+		zdo_nlmeDiscoveryCnf(&b);
+	}
+	CHECK(t_running() != NULL && t_running()->period == 30000);
+
+	/* A single rejoin during the wait ends the procedure: its failure is
+	 * reported, and no timer of the procedure is left. */
+	reports = 0;
+	CHECK(zdo_nwkRejoinStart(1ul << 11, 3) == ZDO_SUCCESS);
+	CHECK(t_running() == NULL);
+	joinFails();
+	CHECK(reports == 1);
+
+	/* The end of the procedure without success is not reported. */
+	reports = 0;
+	backoffTime = 0;
+	CHECK(zdo_nwkRejoinWithBackOff(1ul << 11, 3) == ZDO_SUCCESS);
+	for (i = 0; i < 6 && t_running() != NULL; i++) {
+		t_expire(t_running());
+		joinFails();
+	}
+	CHECK(t_running() == NULL);
+	CHECK(zdo_ifZdoNwkManagerIdle());
+	CHECK(reports == 0 && !g_zbNwkCtx.joined);
 	return t_failed != 0;
 }
