@@ -21,12 +21,24 @@ samples pass `ABI=` to their Makefile.
 TLSR8258; pass `CHIP=826x` to the Makefile of the SDK samples.
 `scripts/size.sh` builds both and checks the free RAM of the 826x images.
 
+The master keys of distributed and touchlink joining are not part of the
+repository. Give them to the build as 32 hex digits each:
+
+    cmake -S . -B build -DTOOLCHAIN_PREFIX=<tc32 toolchain> \
+        -DSS_LINKKEY_DISTRIBUTED_MASTER=<key> -DSS_TOUCHLINK_KEY_MASTER=<key>
+
+Without the first a device cannot join a distributed network with that key,
+without the second there is no touchlink.
+
 ## Test
 
     scripts/check_exports.sh <toolchain>/bin/tc32-elf-nm build
 
     # Single modules on the host, built with the SDK headers
     tests/host/unit.py
+
+    # The CMake options of the master keys, with random values
+    scripts/check_key_options.py <toolchain>
 
     # 64-bit pointers and 16-bit int: syntax and types only (needs clang)
     scripts/check_widths.sh

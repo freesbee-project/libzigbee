@@ -72,6 +72,29 @@ set(CODE_FLAGS -Os -fno-jump-tables -ffunction-sections -fdata-sections -fomit-f
   -fno-inline-functions -finline-small-functions -nostdlib)
 set(WARN_FLAGS -Wall -Wextra -Wno-unused-parameter)
 
+# Master keys of distributed and touchlink joining, 32 hex digits each. The
+# repository has no values: without them those modes are not available.
+set(KEY_LINES "")
+foreach(key SS_LINKKEY_DISTRIBUTED_MASTER SS_TOUCHLINK_KEY_MASTER)
+  set(${key} "" CACHE STRING "32 hex digits, or empty")
+  if(NOT "${${key}}" STREQUAL "")
+    string(LENGTH "${${key}}" length)
+    if(NOT length EQUAL 32 OR NOT "${${key}}" MATCHES "^[0-9A-Fa-f]+$")
+      message(FATAL_ERROR "${key} must be 32 hex digits")
+    endif()
+    string(REGEX REPLACE "(..)" "0x\\1," octets "${${key}}")
+    string(APPEND KEY_LINES "#define ${key} {${octets}}\n")
+  endif()
+endforeach()
+# A header in the build directory, not -D options: the shell of make would
+# expand the braces.
+if(NOT KEY_LINES STREQUAL "")
+  set(KEY_HEADER ${CMAKE_BINARY_DIR}/keys/zb_keys.h)
+  file(GENERATE OUTPUT ${KEY_HEADER} CONTENT "${KEY_LINES}")
+  set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/ss/ss_ib.c
+    PROPERTIES COMPILE_FLAGS "-include ${KEY_HEADER}")
+endif()
+
 function(add_stack role end_device router coordinator role_define)
   add_library(zb_${role} STATIC ${STACK_SOURCES})
   set_target_properties(zb_${role} PROPERTIES
