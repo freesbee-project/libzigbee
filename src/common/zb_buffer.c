@@ -21,9 +21,9 @@ static zb_buf_t *poolAt(u8 i)
 static _attribute_ram_code_ bool inPool(const void *p)
 {
 	const u8 *q = (const u8 *)p;
-	const u8 *end = poolStart() + (u32)ZB_BUF_POOL_SIZE * sizeof(zb_buf_t);
 
-	return q != NULL && q >= poolStart() && q < end;
+	/* NULL is below the pool too. */
+	return q >= poolStart() && q < poolStart() + (u32)ZB_BUF_POOL_SIZE * sizeof(zb_buf_t);
 }
 
 /* Initialisation, cold start only. */
@@ -67,10 +67,9 @@ _attribute_ram_code_ zb_buf_t *zb_buf_allocate(void)
 		ZB_EXCEPTION_POST(SYS_EXCEPTTION_ZB_BUFFER_EXCEPTION);
 	}
 	if (p != NULL) {
-		memset(p->buf, 0, ZB_BUF_SIZE);
-		memset(&p->hdr, 0, sizeof(p->hdr));
+		/* The data, the header and next. */
+		memset(p, 0, __builtin_offsetof(zb_buf_t, allocCnt));
 		p->hdr.used = 1;
-		p->next = NULL;
 	}
 	return p;
 }

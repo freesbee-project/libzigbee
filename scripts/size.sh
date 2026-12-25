@@ -11,22 +11,22 @@ set -eu
 # Per sample: bytes of the .bin, of .bss of its ELF and of .ram_code, which
 # occupies SRAM too.
 LIMITS="
-sampleLight:router:187992:23452:5808
-sampleSwitch:ed:140348:13124:5540
-sampleContactSensor:ed:126924:13188:5540
-sampleGW:coordinator:169008:27628:5840
+sampleLight:router:187960:23452:5772
+sampleSwitch:ed:140300:13124:5504
+sampleContactSensor:ed:126876:13188:5504
+sampleGW:coordinator:168976:27628:5804
 "
 
 # TLSR8269: least bytes from _end_bss_ to the end of SRAM, where the stack of
 # the main loop grows down from 0x810000.  It goes about 1000 bytes deep in the
 # router and 1150 in the coordinator, measured in the emulator, so the
-# coordinator does not run at its present figure.  Wanted: 4000 for the router,
+# coordinator needs more than that.  Wanted: 4000 for the router,
 # 2900 for the coordinator.
 FREE_826X="
-sampleLight:2326
+sampleLight:2582
 sampleSwitch:7318
 sampleContactSensor:7302
-sampleGW:330
+sampleGW:586
 "
 
 tc=$1
