@@ -32,7 +32,10 @@ extern ev_timer_event_t *ss_devKeyTimer;
 #endif
 
 u32 ss_pairCounterGet(const u8 *addr);
-void ss_pairCounterSet(const u8 *addr, u32 value);
+/* FALSE when there is no room to remember the counter. */
+bool ss_pairCounterSet(const u8 *addr, u32 value);
+/* ss_devKeyPairSave, with the answer whether the pair was stored. */
+bool ss_devKeyPairStore(const ss_dev_pair_set_t *keyPair);
 
 /* Coordinator: a frame counter passed 0x80000000 (ss.md 6.2). */
 void ss_tcFrameCntReached(void);

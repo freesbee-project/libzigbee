@@ -127,15 +127,14 @@ static bool ssTcCntNotified;
 /* The incoming counters of unique pairs are kept with the address records
  * (ss.md 4.2, nwk_addr_map.c). A counter is remembered for a device without a
  * record only by ss_pairCounterSet, for a frame it sent. */
-#define pairCtrAdd(addr, counter) nwk_pairCtrSet((addr), (counter), FALSE)
+#define pairCtrAdd(addr, counter) (void)nwk_pairCtrSet((addr), (counter), FALSE)
 #define pairCtrForget(addr)       nwk_pairCtrForget(addr)
 #define pairCtrReset()            nwk_pairCtrReset()
 #else
 /* A router and an end device keep no counters in RAM: the freshness check uses
  * the value of the NV record (ss.md 4.2). */
-#define pairCtrAdd(addr, counter) ((void)0)
-#define pairCtrForget(addr)       ((void)0)
-#define pairCtrReset()            ((void)0)
+#define pairCtrForget(addr) ((void)0)
+#define pairCtrReset()      ((void)0)
 #endif
 
 /* ---- key pair records in NV (ss.md 4.2) -------------------------------- */
@@ -425,25 +424,55 @@ u8 ss_devKeyPairDelete(addrExt_t extAddr)
 	return NV_ITEM_NOT_FOUND;
 }
 
-void ss_devKeyPairSave(ss_dev_pair_set_t *keyPair)
+static bool kpStore(const ss_dev_pair_set_t *keyPair)
 {
 	ss_dev_pair_set_t rec = *keyPair;
+#if ZB_COORDINATOR_ROLE
+	bool counted = rec.apsLinkKeyType == SS_UNIQUE_LINK_KEY;
+	bool had;
+	u32 old = 0;
+#endif
 
 	rec.used = 1;
 	/* Beyond the bound the pair is not saved, so that every stored pair has
 	 * a counter that can be tracked (ss.md 4.2). */
 	if (ss_ib.devKeyPairNum >= ssPairBound()) {
-		return;
+		return FALSE;
 	}
+#if ZB_COORDINATOR_ROLE
+	/* The place of the counter first: the address map also holds devices
+	 * without a pair and may be full before the bound is reached. */
+	had = counted && nwk_pairCtrGet(rec.device_address, &old);
+	if (counted && !nwk_pairCtrSet(rec.device_address, rec.incomingFrameCounter, TRUE)) {
+		return FALSE;
+	}
+#endif
 	if (nv_flashWriteNew(0, NV_MODULE_KEYPAIR, NV_ITEM_SS_KEY_PAIR, sizeof rec, (u8 *)&rec) !=
 	    NV_SUCC) {
-		return;
+#if ZB_COORDINATOR_ROLE
+		if (had) {
+			(void)nwk_pairCtrSet(rec.device_address, old, FALSE);
+		} else if (counted) {
+			nwk_pairCtrForget(rec.device_address);
+		}
+#endif
+		return FALSE;
 	}
 	ss_ib.devKeyPairNum++;
-	if (rec.apsLinkKeyType == SS_UNIQUE_LINK_KEY) {
-		pairCtrAdd(rec.device_address, rec.incomingFrameCounter);
-	}
+	return TRUE;
 }
+
+void ss_devKeyPairSave(ss_dev_pair_set_t *keyPair)
+{
+	(void)kpStore(keyPair);
+}
+
+#if ZB_COORDINATOR_ROLE
+bool ss_devKeyPairStore(const ss_dev_pair_set_t *keyPair)
+{
+	return kpStore(keyPair);
+}
+#endif
 
 u16 ss_devKeyPairInfoGet(void)
 {
@@ -497,9 +526,9 @@ u32 ss_pairCounterGet(const u8 *addr)
 	return 0;
 }
 
-void ss_pairCounterSet(const u8 *addr, u32 value)
+bool ss_pairCounterSet(const u8 *addr, u32 value)
 {
-	nwk_pairCtrSet(addr, value, TRUE);
+	return nwk_pairCtrSet(addr, value, TRUE);
 }
 #endif
 

@@ -514,8 +514,10 @@ bool ss_apsUnsecure(u8 *apdu, u8 hdrLen, u8 *len, u16 srcShort, u8 *auxLen, ss_a
 		}
 		if (r == APS_TRY_OK) {
 #if ZB_COORDINATOR_ROLE
-			if (uniq) {
-				ss_pairCounterSet(rx.srcExt, rx.counter + 1);
+			/* A frame whose counter cannot be remembered would be
+			 * accepted again (ss.md 4.2). */
+			if (uniq && !ss_pairCounterSet(rx.srcExt, rx.counter + 1)) {
+				goto replayed;
 			}
 #endif
 			return TRUE;

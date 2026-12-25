@@ -529,7 +529,12 @@ void ss_cmdVerifyKey(zb_buf_t *buf, const ss_apsCmdInd_t *ind)
 			kp.keyAttr = SS_VERIFIED_KEY;
 			kp.incomingFrameCounter = 0;
 			ss_devKeyPairDelete(dev);
-			ss_devKeyPairSave(&kp);
+			/* No room for the pair: the device must not take the key
+			 * as confirmed. */
+			if (!ss_devKeyPairStore(&kp)) {
+				sendConfirmKey(ind->srcAddr, dev, APS_STATUS_SECURITY_FAIL);
+				return;
+			}
 			memset(&slot->keyPair, 0, sizeof(slot->keyPair));
 			sendConfirmKey(ind->srcAddr, dev, APS_STATUS_SUCCESS);
 			return;

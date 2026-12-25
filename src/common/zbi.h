@@ -55,7 +55,7 @@ u32 zbi_uptimeSeconds(void);     /* saturating */
 #if ZB_COORDINATOR_ROLE
 /* Incoming counters of unique pairs, kept by the address map (ss.md 4.2). */
 bool nwk_pairCtrGet(const u8 *ext, u32 *counter);
-void nwk_pairCtrSet(const u8 *ext, u32 counter, bool add);
+bool nwk_pairCtrSet(const u8 *ext, u32 counter, bool add);
 void nwk_pairCtrForget(const u8 *ext);
 void nwk_pairCtrReset(void);
 #endif

@@ -412,9 +412,10 @@ bool nwk_pairCtrGet(const u8 *ext, u32 *counter)
 	return TRUE;
 }
 
-/* Without a record of ext one is made when add is set and there is room;
- * without it the value of the NV record stays in force. */
-void nwk_pairCtrSet(const u8 *ext, u32 counter, bool add)
+/* Without a record of ext one is made when add is set and there is room.
+ * FALSE when the counter is not kept: the value of the NV record stays in
+ * force. */
+bool nwk_pairCtrSet(const u8 *ext, u32 counter, bool add)
 {
 	u16 i = amFindExt(ext);
 
@@ -422,16 +423,17 @@ void nwk_pairCtrSet(const u8 *ext, u32 counter, bool add)
 		addrExt_t a;
 
 		if (!add) {
-			return;
+			return FALSE;
 		}
 		memcpy(a, ext, EXT_ADDR_LEN);
 		if (tl_zbNwkAddrMapAdd(ZB_UNKNOWN_SHORT_ADDR, a, &i) != NWK_STATUS_SUCCESS) {
-			return;
+			return FALSE;
 		}
 		amBitSet(pairHeld, i);
 	}
 	pairCnt[i] = counter;
 	amBitSet(pairUsed, i);
+	return TRUE;
 }
 
 void nwk_pairCtrForget(const u8 *ext)
