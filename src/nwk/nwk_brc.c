@@ -43,10 +43,19 @@
 #define BRC_ED_TABLE_NUM 12u
 
 #if ZB_ROUTER_ROLE
+typedef nwk_brcTransRecordEntry_t brcRec_t;
 #define BRC_TAB       g_brcTransTab
 #define BRC_STORE_NUM NWK_BRC_TRANSTBL_NUM
 #else
-static nwk_brcTransRecordEntry_t brcTab[BRC_ED_TABLE_NUM];
+/* The fields of the SDK record that the end device uses. */
+typedef struct {
+	u16 srcAddr;
+	u8 seqNum;
+	u8 expirationTime; /* s left */
+	u8 used;
+} brcRec_t;
+
+static brcRec_t brcTab[BRC_ED_TABLE_NUM];
 #define BRC_TAB       brcTab
 #define BRC_STORE_NUM BRC_ED_TABLE_NUM
 #endif
@@ -83,7 +92,7 @@ static int brcFind(u16 src, u8 seq)
 	u8 i, n = brcNum();
 
 	for (i = 0; i < n; i++) {
-		const nwk_brcTransRecordEntry_t *r = &BRC_TAB[i];
+		const brcRec_t *r = &BRC_TAB[i];
 
 		if (r->used && r->srcAddr == src && r->seqNum == seq) {
 			return i;
@@ -322,7 +331,7 @@ static bool brcSendCopy(u8 i, u16 macDst)
 static void brcTickOne(u8 i)
 {
 	brcPriv_t *p = &brcPriv[i];
-	nwk_brcTransRecordEntry_t *r = &BRC_TAB[i];
+	brcRec_t *r = &BRC_TAB[i];
 
 	if (p->keep == NULL) {
 		p->relayPending = FALSE;
@@ -401,7 +410,7 @@ static int brcTick(void *data)
  * to sleepy children, if either is due. */
 static void brcAcceptRelay(u8 i, const nwk_rx_t *rx)
 {
-	nwk_brcTransRecordEntry_t *r = &BRC_TAB[i];
+	brcRec_t *r = &BRC_TAB[i];
 	brcPriv_t *p = &brcPriv[i];
 	tl_zb_normal_neighbor_entry_t *child = nwk_childGet(rx->macSrc);
 	bool fromChild = child != NULL && child->deviceType == NWK_DEVICE_TYPE_ED;
@@ -478,7 +487,7 @@ static void brcRelease(u8 i)
  * record needs an event buffer: FALSE without one, and there is no record. */
 static bool brcNewRecord(u8 i, u16 src, u8 seq)
 {
-	nwk_brcTransRecordEntry_t *r = &BRC_TAB[i];
+	brcRec_t *r = &BRC_TAB[i];
 
 	brcRelease(i);
 #if ZB_ROUTER_ROLE
@@ -597,7 +606,7 @@ void nwk_brcSecondTick(void)
 	u8 i, n = brcNum();
 
 	for (i = 0; i < n; i++) {
-		nwk_brcTransRecordEntry_t *r = &BRC_TAB[i];
+		brcRec_t *r = &BRC_TAB[i];
 		bool busy = FALSE;
 
 		if (!r->used) {

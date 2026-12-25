@@ -12,8 +12,8 @@ set -eu
 # occupies SRAM too.
 LIMITS="
 sampleLight:router:187960:23452:5772
-sampleSwitch:ed:140300:13124:5504
-sampleContactSensor:ed:126876:13188:5504
+sampleSwitch:ed:140284:12896:5504
+sampleContactSensor:ed:126860:12960:5504
 sampleGW:coordinator:168976:27628:5804
 "
 
@@ -24,8 +24,8 @@ sampleGW:coordinator:168976:27628:5804
 # 2900 for the coordinator.
 FREE_826X="
 sampleLight:2582
-sampleSwitch:7318
-sampleContactSensor:7302
+sampleSwitch:7546
+sampleContactSensor:7530
 sampleGW:586
 "
 
