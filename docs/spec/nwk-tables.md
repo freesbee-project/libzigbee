@@ -166,9 +166,11 @@ Module `NV_MODULE_ADDRESS_TABLE`. Multi-octet numbers are little-endian. Several
 | 0 | 2 | short address |
 | 2 | 8 | extended address |
 | 10 | 1 | depth |
-| 11 | 1 | bit 0 receiver on when idle; bits 1-3 device type; bits 4-6 relationship; bit 7 used |
+| 11 | 1 | bit 0 receiver on when idle; bits 1-3 device type; bits 4-6 relationship; bit 7 not significant: ignored on read |
 
 Written for: an authenticated end-device child, and the parent of a joined device. Router neighbours are not stored.
+
+**Observation** (compatibility, seen in NV written by the vendor library): existing builds write bit 7 as 0. A record is present when the NV item is valid; no operation may depend on bit 7, or a device loses its parent and children on a firmware update.
 
 | Function | Contract |
 |---|---|
@@ -199,7 +201,7 @@ One record per child that negotiated a timeout. Written after a successful end d
 
 ### 4.4 Restore
 
-- Neighbour records of a used parent or child re-create address map and neighbour entries with `lqi` 0, `outgoingCost` 0 and `keepaliveRcvd` FALSE.
+- Neighbour records of a parent or child (whatever bit 7 is) re-create address map and neighbour entries with `lqi` 0, `outgoingCost` 0 and `keepaliveRcvd` FALSE.
 - A restored end-device child starts with its stored timeout and a full countdown (3.6.10.8) [STD]; without a stored timeout the default `endDevTimeoutDefault` applies.
 - Restoring ignores the LQI threshold. A record that fails the NV check, or that does not fit, is skipped.
 - Bind records are consumed when the binding table is restored (APS module).

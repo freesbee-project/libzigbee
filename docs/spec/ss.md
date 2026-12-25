@@ -81,10 +81,12 @@ It is saved when the network key, active key, mode or TC address has changed as 
 | 8 | 16 | link key |
 | 24 | 1 | attribute: 0 provisional, 1 unverified, 2 verified |
 | 25 | 1 | type: 0 unique, 1 global |
-| 26 | 1 | in use |
+| 26 | 1 | in use; not significant in a stored record |
 | 27 | 1 | reserved |
 | 28 | 4 | outgoing frame counter, not used (section 6.3) |
 | 32 | 4 | incoming frame counter: lowest acceptable value at the time of saving (section 4.2) |
+
+**Observation** (compatibility): existing builds store pairs added before the device joins, for example from an install code, with octet 26 equal to 0. A stored pair is present when its NV item is valid; removal invalidates the item. Reading, searching and counting shall not depend on octet 26.
 
 ### 2.4 Keys under negotiation (RAM only)
 

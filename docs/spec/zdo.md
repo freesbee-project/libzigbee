@@ -116,6 +116,7 @@ zdo_nwkRejoinWithBackOff(mask, duration): repeated rejoin. Returns ZDO_INVALID_R
 - Backoff time 0: the procedure ends after one fast phase. This holds for rejoin duration 0 too: one attempt, then the end.
 - **Choice**: an attempt that falls due while the previous one is still running is counted but not sent.
 - **Observation**: existing builds send one more attempt at the start of each backoff wait. The header does not describe it; it is not required.
+- During a backoff wait the manager is not busy: a join, a single rejoin, a discovery and network steering are accepted. An accepted join or rejoin ends the procedure.
 - Failed attempts are not reported while the procedure runs. Success ends it and is reported per 4.8.
 
 The End Device Timeout Request after a join or rejoin is not sent by ZDO (nwk-join.md 9.2, aps.md).
@@ -305,13 +306,13 @@ Address not own: mismatch status. Simple descriptor: endpoint 0 or above 240 giv
 
 ### 6.4 Active_EP_req
 
-Broadcast: dropped. Response: TSN, status, address (2), count (1), endpoint list. Own address: SUCCESS with the registered application endpoints in ascending order, endpoint 0 excluded. Otherwise mismatch status and count 0.
+Broadcast: dropped. Response: TSN, status, address (2), count (1), endpoint list. Own address: SUCCESS with all registered endpoints in ascending order, endpoint 0 excluded, the Green Power endpoint 242 included. Otherwise mismatch status and count 0.
 
 ### 6.5 Match_Desc_req
 
 More than 16 in clusters, or more than 16 in and out together: dropped. Address of interest own or broadcast: evaluated. Otherwise mismatch status, the requested address and count 0; an ED does not answer if the request was broadcast, and R C do not answer a broadcast request with NO_DESCRIPTOR.
 
-An endpoint matches when its profile equals the requested one, or the requested profile is 0xFFFF, and at least one requested in cluster is in its in list or one requested out cluster is in its out list. Up to 8 endpoints, each once. Response: TSN, SUCCESS, own address (2), count (1), endpoints. No match: count 0 for a unicast request, no response for a broadcast one.
+An endpoint matches when its profile equals the requested one, or the requested profile is 0xFFFF, and at least one requested in cluster is in its in list or one requested out cluster is in its out list. Up to 8 endpoints, each once; endpoint 242 takes part like any other registered endpoint. Response: TSN, SUCCESS, own address (2), count (1), endpoints. No match: count 0 for a unicast request, no response for a broadcast one.
 
 ### 6.6 System_Server_Discovery_req
 
