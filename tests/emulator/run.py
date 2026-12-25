@@ -16,7 +16,12 @@ and join again. A node that associates more often than its scenario needs fails.
 hear each other. The node must join through it and talk to the coordinator.
 
 --start moves the start of the node and may be repeated: the seed of the
-emulator does not change a run, the moment of the start does.
+emulator does not change a run, the moment of the start does. Without it a pair
+of equal builds runs at all of STARTS, so that the node's scan meets the
+coordinator in different states, and any other pair at 7s. A later start makes
+the run longer by the same time.
+
+--chip selects the model: 8258 (default) or 8269; the images must be built for it.
 """
 import argparse
 import concurrent.futures as cf
@@ -34,12 +39,21 @@ FIELDS = ["frame.time_relative", "wpan.src16", "wpan.dst16", "wpan.cmd", "wpan.a
 MCU = """  - id: {id}
     mcus:
       - id: zb
-        model: tlsr8258
-        variant: F512
+{chip}
         firmware: {fw}
         start_at: {start}
         radio: {{air: air0, position: [{x}, 0, 1], tx_power_dbm: 10, protocols: [zigbee]}}
 """
+
+
+CHIPS = {"8258": "        model: tlsr8258\n        variant: F512", "8269": "        model: tlsr8269"}
+# Seconds. 7 is the start the other pairs and the run times are set for.
+STARTS = [5, 6, 7, 8, 9, 11, 13]
+
+
+def later(duration, start):
+    """The run time for a node that starts at start."""
+    return "%ds" % (int(duration.rstrip("s")) + max(0, int(start.rstrip("s")) - 7))
 
 
 def frames(pcap):
@@ -143,9 +157,9 @@ def run(args, coord, build, role, start):
     img = args.images.resolve()
     name = "%s-%s-%s-%s" % (coord, build, role, start)
     rc, fr = simulate(args, name, 2.5, [
-        MCU.format(id="c", fw=img / ("sampleGW-%s.bin" % coord), start="0s", x=0),
-        MCU.format(id="n", fw=img / ("%s-%s.bin" % (NODES[role], build)), start=start, x=4)],
-        args.probe_time if build.endswith("-probe") else args.time)
+        MCU.format(chip=CHIPS[args.chip], id="c", fw=img / ("sampleGW-%s.bin" % coord), start="0s", x=0),
+        MCU.format(chip=CHIPS[args.chip], id="n", fw=img / ("%s-%s.bin" % (NODES[role], build)), start=start, x=4)],
+        later(args.probe_time if build.endswith("-probe") else args.time, start))
     probe = build.endswith("-probe")
     got = check(fr, probe)
     got["no_extra_association"] = associations(fr) <= (2 if probe else 1)
@@ -158,9 +172,9 @@ def run_chain(args, coord, router, build, role):
     img = args.images.resolve()
     name = "chain-%s-%s-%s-%s" % (coord, router, build, role)
     rc, fr = simulate(args, name, 10, [
-        MCU.format(id="c", fw=img / ("sampleGW-%s.bin" % coord), start="0s", x=0),
-        MCU.format(id="r", fw=img / ("sampleLight-%s.bin" % router), start="7s", x=2.5),
-        MCU.format(id="n", fw=img / ("%s-%s.bin" % (NODES[role], build)), start="15s", x=5)],
+        MCU.format(chip=CHIPS[args.chip], id="c", fw=img / ("sampleGW-%s.bin" % coord), start="0s", x=0),
+        MCU.format(chip=CHIPS[args.chip], id="r", fw=img / ("sampleLight-%s.bin" % router), start="7s", x=2.5),
+        MCU.format(chip=CHIPS[args.chip], id="n", fw=img / ("%s-%s.bin" % (NODES[role], build)), start="15s", x=5)],
         args.chain_time)
     got = check_chain(fr)
     got["commands_secured"] = commands_secured(fr)
@@ -176,15 +190,17 @@ def main():
     p.add_argument("--chain", action="append", default=[])
     p.add_argument("--chain-time", default="30s")
     p.add_argument("--role", action="append", choices=NODES)
-    p.add_argument("--start", action="append", help="start of the node, default 7s")
+    p.add_argument("--chip", choices=CHIPS, default="8258")
+    p.add_argument("--start", action="append", help="start of the node, whole seconds")
     p.add_argument("--time", default="25s")
     p.add_argument("--probe-time", default="50s", help="time of a -probe node, which does more")
     p.add_argument("--timeout", type=int, default=100)
     p.add_argument("--seed", type=int, default=1)
     args = p.parse_args()
     args.emulator = args.emulator.resolve()
-    jobs = [(*pair.split(":"), role, start) for pair in args.pair for role in args.role or NODES
-            for start in args.start or ["7s"]]
+    jobs = [(c, n, role, start) for c, n in (pair.split(":") for pair in args.pair)
+            for role in args.role or NODES
+            for start in args.start or (["%ds" % t for t in STARTS] if c == n else ["7s"])]
     jobs = [(run, j) for j in jobs]
     jobs += [(run_chain, (*c.split(":"), role)) for c in args.chain for role in args.role or NODES
              # Equal images have equal IEEE addresses.
