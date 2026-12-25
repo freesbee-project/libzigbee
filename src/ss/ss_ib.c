@@ -140,7 +140,11 @@ static bool ssTcCntNotified;
 
 /* ---- key pair records in NV (ss.md 4.2) -------------------------------- */
 
-/* Steps to the next valid record from position (*sect, *idx). On TRUE the
+/* Octet 26 of a stored pair is not looked at: existing builds write 0 there for
+ * a pair added before the device joins (ss.md 2.3). Removal invalidates the NV
+ * item.
+ *
+ * Steps to the next valid record from position (*sect, *idx). On TRUE the
  * record is in rec and the position is just after it: the record's index is
  * *idx - 1 in sector *sect. */
 static bool kpNext(u8 *sect, u16 *idx, ss_dev_pair_set_t *rec)
@@ -155,8 +159,7 @@ static bool kpNext(u8 *sect, u16 *idx, ss_dev_pair_set_t *rec)
 	for (; *sect < end; (*sect)++, *idx = 0) {
 		for (; *idx < KP_IDX_NUM; (*idx)++) {
 			if (nv_flashReadByIndex(NV_MODULE_KEYPAIR, NV_ITEM_SS_KEY_PAIR, *sect, *idx,
-						sizeof *rec, (u8 *)rec) == NV_SUCC &&
-			    rec->used != 0) {
+						sizeof *rec, (u8 *)rec) == NV_SUCC) {
 				(*idx)++;
 				return TRUE;
 			}
