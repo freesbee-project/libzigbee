@@ -271,7 +271,8 @@ Starting the service shall never fail for lack of resources. The timers of
 
 **Timers of rarely used services** (PAN ID and address conflicts, channel
 change, leave, fragmentation, GP channel, End Device Bind, the waits of the
-security services, link status) come from that pool and are held only while
+security services, link status, the ZDO manager's waits, the rejoin response
+wait, the broadcast tick) come from that pool and are held only while
 they run, to save RAM (`zb_timer.c`). Their times are unchanged and they add no
 wakeups. A callback that stops or restarts its own timer leaves the slot it
 runs in to end by itself.
