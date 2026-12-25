@@ -30,7 +30,8 @@
 #define NB_FLAG_RX       0x01
 #define NB_DEVTYPE_SHIFT 1
 #define NB_REL_SHIFT     4
-#define NB_FLAG_USED     0x80
+/* Bit 7 carries nothing: existing builds write 0, and it is ignored on read. */
+#define NB_FLAGS_MASK    0x7F
 
 typedef bool (*nvMatch_t)(const u8 *rec, const void *key);
 
@@ -42,7 +43,7 @@ static void nbPack(u8 *r, u16 shortAddr, const u8 *ext, u8 depth, u8 rxIdle, u8 
 	memcpy(r + 2, ext, EXT_ADDR_LEN);
 	r[10] = depth;
 	r[11] = (u8)((rxIdle ? NB_FLAG_RX : 0) | ((devType & 0x07) << NB_DEVTYPE_SHIFT) |
-		     ((rel & 0x07) << NB_REL_SHIFT) | NB_FLAG_USED);
+		     ((rel & 0x07) << NB_REL_SHIFT));
 }
 
 /* Record of a neighbour table entry; rel is the relationship to store. */
@@ -57,11 +58,6 @@ static void nbFromEntry(const tl_zb_normal_neighbor_entry_t *e, u8 rel, u8 *rec)
 
 /* ---- matchers: each gets a record read from NV and the key ------------- */
 
-static bool nbValid(const u8 *rec)
-{
-	return (rec[11] & NB_FLAG_USED) != 0;
-}
-
 static u8 nbRel(const u8 *rec)
 {
 	return (rec[11] >> NB_REL_SHIFT) & 0x07;
@@ -69,7 +65,9 @@ static u8 nbRel(const u8 *rec)
 
 static bool mNbIdentical(const u8 *rec, const void *key)
 {
-	return nbValid(rec) && memcmp(rec, key, NB_REC_LEN) == 0;
+	const u8 *k = (const u8 *)key;
+
+	return memcmp(rec, k, NB_REC_LEN - 1) == 0 && ((rec[11] ^ k[11]) & NB_FLAGS_MASK) == 0;
 }
 
 /* Shares the extended or the short address with the key record. */
@@ -77,18 +75,18 @@ static bool mNbShares(const u8 *rec, const void *key)
 {
 	const u8 *k = (const u8 *)key;
 
-	return nbValid(rec) && (zbi_get16(rec) == zbi_get16(k) || ZB_IEEE_ADDR_CMP(rec + 2, k + 2));
+	return zbi_get16(rec) == zbi_get16(k) || ZB_IEEE_ADDR_CMP(rec + 2, k + 2);
 }
 
 static bool mNbParent(const u8 *rec, const void *key)
 {
 	(void)key;
-	return nbValid(rec) && nbRel(rec) == NEIGHBOR_IS_PARENT;
+	return nbRel(rec) == NEIGHBOR_IS_PARENT;
 }
 
 static bool mNbOtherParent(const u8 *rec, const void *key)
 {
-	return mNbParent(rec, NULL) && memcmp(rec, key, NB_REC_LEN) != 0;
+	return mNbParent(rec, NULL) && !mNbIdentical(rec, key);
 }
 
 /* Key: zb_addrForNeighbor_t (extended address and relationship). */
@@ -96,8 +94,7 @@ static bool mNbExtRel(const u8 *rec, const void *key)
 {
 	const zb_addrForNeighbor_t *k = (const zb_addrForNeighbor_t *)key;
 
-	return nbValid(rec) && ZB_IEEE_ADDR_CMP(rec + 2, k->extAddr) &&
-	       nbRel(rec) == k->relationship;
+	return ZB_IEEE_ADDR_CMP(rec + 2, k->extAddr) && nbRel(rec) == k->relationship;
 }
 
 static bool mEdExt(const u8 *rec, const void *key)
@@ -204,7 +201,7 @@ static bool nbRestoreOne(const u8 *rec, const void *arg)
 	bool existed;
 
 	memcpy(ext, rec + 2, EXT_ADDR_LEN);
-	if (!nbValid(rec) || depth > NWK_MAX_DEPTH) {
+	if (depth > NWK_MAX_DEPTH) {
 		return false;
 	}
 	if (ZB_IEEE_ADDR_IS_ZERO(ext) || ZB_IEEE_ADDR_IS_INVALID(ext)) {
