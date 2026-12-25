@@ -61,22 +61,7 @@ typedef struct {
 } _attribute_aligned_(4) fragTx_t;
 
 static fragTx_t tx;
-static ev_timer_event_t txEvt; /* interframe delay or acknowledgement wait */
-
-static void disarmTimer(ev_timer_event_t *evt)
-{
-	if (ev_timer_exist(evt)) {
-		ev_unon_timer(evt);
-	}
-}
-
-static void armTimer(ev_timer_event_t *evt, ev_timer_callback_t cb, u32 ms)
-{
-	disarmTimer(evt);
-	evt->cb = cb;
-	evt->data = NULL;
-	ev_on_timer(evt, ms);
-}
+static ev_timer_event_t *txEvt; /* interframe delay or acknowledgement wait */
 
 /* Blocks of the window at winStart. */
 static u32 winLen(u32 winStart, u32 winSize, u32 total)
@@ -121,7 +106,7 @@ static u8 txWindow(void)
  * it before aps_confirm has taken what it needs. */
 static void txFinish(u8 status)
 {
-	disarmTimer(&txEvt);
+	zbi_timerStop(&txEvt);
 	ev_buf_free(tx.data);
 	tx.used = FALSE;
 	aps_confirm(&tx.cnf, status);
@@ -184,7 +169,7 @@ static int stepCb(void *arg);
 static void scheduleStep(void)
 {
 	tx.waiting = FALSE;
-	armTimer(&txEvt, stepCb, (u32)interframeMs());
+	zbi_timerStart(&txEvt, stepCb, (u32)interframeMs());
 }
 
 /* One block per interframe delay, then the acknowledgement wait; when that runs
@@ -228,10 +213,15 @@ static int sendStep(void)
 	return (int)interframeMs();
 }
 
+static int stepRun(void)
+{
+	return sendStep();
+}
+
 static int stepCb(void *arg)
 {
 	(void)arg;
-	return sendStep();
+	return zbi_timerNext(&txEvt, stepRun());
 }
 
 bool aps_fragAck(u16 src, const aps_hdr_t *h)
@@ -247,7 +237,7 @@ bool aps_fragAck(u16 src, const aps_hdr_t *h)
 	    h->block != tx.winStart) {
 		return FALSE;
 	}
-	disarmTimer(&txEvt);
+	zbi_timerStop(&txEvt);
 	tx.nwkStatus = 0;
 
 	mask = txWindow();
@@ -406,7 +396,7 @@ u8 apsDataFragmentRequest(aps_data_req_t *dataReq, u8 *asdu, u16 length)
 	tx.retries = APS_MAX_FRAME_RETRIES;
 	tx.radius = dataReq->radius;
 
-	armTimer(&txEvt, stepCb, 1);
+	zbi_timerStart(&txEvt, stepCb, 1);
 	return 0;
 }
 
@@ -428,11 +418,10 @@ typedef struct {
 } _attribute_aligned_(4) fragRx_t;
 
 static fragRx_t rx;
-static ev_timer_event_t rxEvt;
+static ev_timer_event_t *rxEvt;
 
-static int rxTimeoutCb(void *arg)
+static int rxTimeoutRun(void)
 {
-	(void)arg;
 	if (rx.ev != NULL) {
 		ev_buf_free(rx.ev);
 	}
@@ -440,11 +429,17 @@ static int rxTimeoutCb(void *arg)
 	return -1;
 }
 
+static int rxTimeoutCb(void *arg)
+{
+	(void)arg;
+	return zbi_timerNext(&rxEvt, rxTimeoutRun());
+}
+
 static void rxArm(void)
 {
 	u32 ms = (u32)APS_MAX_FRAME_RETRIES * (u32)APS_ACK_EXPIRY * 1000u;
 
-	armTimer(&rxEvt, rxTimeoutCb, ms);
+	zbi_timerStart(&rxEvt, rxTimeoutCb, ms);
 }
 
 static void rxDeliver(void)
@@ -570,8 +565,8 @@ drop:
 
 void aps_fragInit(void)
 {
-	disarmTimer(&txEvt);
-	disarmTimer(&rxEvt);
+	zbi_timerStop(&txEvt);
+	zbi_timerStop(&rxEvt);
 	memset(&tx, 0, sizeof tx);
 	memset(&rx, 0, sizeof rx);
 }

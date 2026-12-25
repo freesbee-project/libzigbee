@@ -140,7 +140,7 @@ static bool sendNetworkKeyDirect(u16 dst, const u8 *devExt)
 /* Update-Device to the TC (ss.md 8.2). A router sends it when a child joins,
  * rejoins or leaves. The second copy of a global key comes 20 ms later. */
 #if !ZB_COORDINATOR_ROLE
-static ev_timer_event_t s_updTimer;
+static ev_timer_event_t *s_updTimer;
 static bool s_updPending;
 static u8 s_updCmd[SS_UD_LEN];
 
@@ -152,12 +152,17 @@ static void updSend(const u8 *cmd, u8 flags)
 
 #define SS_TX_UPD_SECURED (SS_TX_APS | SS_TX_NWK | SS_TX_KEYID(SS_KEYID_DATA))
 
-static int updSecondCb(void *data)
+static int updSecondRun(void)
 {
-	(void)data;
 	updSend(s_updCmd, SS_TX_UPD_SECURED);
 	s_updPending = FALSE;
 	return -1; /* one copy */
+}
+
+static int updSecondCb(void *arg)
+{
+	(void)arg;
+	return zbi_timerNext(&s_updTimer, updSecondRun());
 }
 
 static void sendUpdateDevice(const u8 *ext, u16 shortAddr, u8 status)
@@ -183,12 +188,7 @@ static void sendUpdateDevice(const u8 *ext, u16 shortAddr, u8 status)
 	}
 	memcpy(s_updCmd, cmd, SS_UD_LEN);
 	s_updPending = TRUE;
-	if (ev_timer_exist(&s_updTimer)) {
-		ev_unon_timer(&s_updTimer);
-	}
-	s_updTimer.cb = updSecondCb;
-	s_updTimer.data = NULL;
-	ev_on_timer(&s_updTimer, SS_UPDATE_COPY_MS);
+	zbi_timerStart(&s_updTimer, updSecondCb, SS_UPDATE_COPY_MS);
 }
 #endif /* !ZB_COORDINATOR_ROLE */
 

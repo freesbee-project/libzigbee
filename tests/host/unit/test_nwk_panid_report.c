@@ -41,17 +41,17 @@ int main(void)
 	nwk_panIdBeacon(0x1111, theirs);
 	nwk_panIdHeard(0x4444);
 	nwk_panIdHeard(0x3333);
-	t_expire(&panWinTimer);
+	t_expire(t_running());
 	CHECK(reports == 1 && count == 3);
 
 	/* Held back for a while, then reported again. */
 	nwk_panIdBeacon(0x1111, theirs);
 	nwk_panIdBeacon(0x1111, theirs);
 	CHECK(reports == 1);
-	t_expire(&panWinTimer);
+	t_expire(t_running());
 	nwk_panIdBeacon(0x1111, theirs);
 	nwk_panIdBeacon(0x1111, theirs);
-	t_expire(&panWinTimer);
+	t_expire(t_running());
 	CHECK(reports == 2);
 	return t_failed != 0;
 }

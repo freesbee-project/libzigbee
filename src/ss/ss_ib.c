@@ -565,11 +565,11 @@ ss_dev_pair_set_t *ss_pendingKey(const u8 *addr)
 }
 
 #if !ZB_COORDINATOR_ROLE
+ev_timer_event_t *ss_devKeyTimer; /* wait for Confirm-Key (ss.md 8.1) */
+
 void ss_pendingKeyDrop(void)
 {
-	if (g_ssDevKeyPair.pTimeoutEvt != NULL && ev_timer_exist(g_ssDevKeyPair.pTimeoutEvt)) {
-		ev_unon_timer(g_ssDevKeyPair.pTimeoutEvt);
-	}
+	zbi_timerStop(&ss_devKeyTimer);
 	memset(&g_ssDevKeyPair, 0, sizeof g_ssDevKeyPair);
 }
 #endif

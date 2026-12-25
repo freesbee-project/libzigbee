@@ -72,9 +72,10 @@ def build(test, abi, work):
     sources = re.search(r"SOURCES:([^\n]*(?:\n \*  [^\n]*)*)", head).group(1)
     sources = [ROOT / s for s in sources.replace("*", " ").split()]
     # Frame access is linked into every test: a stub would read nothing.
-    frame_access = ROOT / "src/common/zbi_le.c"
-    if frame_access not in sources:
-        sources.append(frame_access)
+    # The pool timers too: a stub would not start them.
+    for common in ("zbi_le.c", "zb_timer.c"):
+        if ROOT / "src/common" / common not in sources:
+            sources.append(ROOT / "src/common" / common)
     role = re.search(r"ROLE:\s*(\w+)", head).group(1)
 
     flags = BASE + ABIS[abi].split() + ROLES[role].split()

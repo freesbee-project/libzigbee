@@ -25,9 +25,9 @@
 static ev_timer_event_t pollEvt; /* end device poll period */
 static u8 parentFails;
 #endif
-static ev_timer_event_t leaveEvt; /* end of the membership after a leave */
-static bool leaveRejoin;          /* the leave being finished asks for rejoin */
-static bool leaveRetrying;        /* its rejoin has not started yet */
+static ev_timer_event_t *leaveEvt; /* end of the membership after a leave */
+static bool leaveRejoin;           /* the leave being finished asks for rejoin */
+static bool leaveRetrying;         /* its rejoin has not started yet */
 
 /* The mask of the channel the device is on; 0 when it is out of range. */
 static u32 ownChannelMask(void)
@@ -251,11 +251,10 @@ static void leaveFinishWithoutRejoin(void)
 /* End of the membership. With rejoin, a single rejoin on the current channel.
  * While it cannot start (no buffer, an NLME request still in flight) it is tried
  * again: the network data is not given up for that. */
-static int leaveEnd(void *arg)
+static int leaveEndRun(void)
 {
 	u32 mask = ownChannelMask();
 
-	(void)arg;
 	if (!leaveRetrying) {
 		g_zbNwkCtx.joined = FALSE;
 		if (!leaveRejoin) {
@@ -286,6 +285,12 @@ static int leaveEnd(void *arg)
 	return LEAVE_RETRY_MS;
 }
 
+static int leaveEnd(void *arg)
+{
+	(void)arg;
+	return zbi_timerNext(&leaveEvt, leaveEndRun());
+}
+
 /* NLME-LEAVE.confirm. For this device: stop the manager and polling, and end
  * the membership after the delay. For another device: forget it unless the
  * command got through. */
@@ -313,10 +318,7 @@ void zdo_nlmeLeaveCnf(void *buf)
 	zdo_pollStop();
 	leaveRejoin = rejoin;
 	leaveRetrying = FALSE;
-	ev_unon_timer(&leaveEvt);
-	leaveEvt.cb = leaveEnd;
-	leaveEvt.data = NULL;
-	ev_on_timer(&leaveEvt, leaveDelayMs());
+	zbi_timerStart(&leaveEvt, leaveEnd, leaveDelayMs());
 	zb_buf_free(b);
 }
 

@@ -37,9 +37,8 @@ extern gp_base_t g_gpBaseCtx _attribute_aligned_(4);
 #define GP_ANNCE_PROFILE    0x0000
 #define GP_ANNCE_LEN        12 /* ZDP payload */
 
-/* The temporary channel period (gp.md 7, 9). Module-owned, so that it cannot
- * fail to start. */
-static ev_timer_event_t gpChannelEvt;
+/* The temporary channel period (gp.md 7, 9). Taken from the pool while it runs. */
+static ev_timer_event_t *gpChannelEvt;
 
 gp_base_t g_gpBaseCtx = {NULL, 0, 2};
 
@@ -51,12 +50,18 @@ static void gpChannelRestore(void)
 
 /* End of the temporary channel period: back to the operational channel and
  * the queued maintenance frame goes (gp.md 7). */
-static int gpTransmitChannelExpire(void *data)
+static int gpTransmitChannelExpireRun(void)
 {
-	(void)data;
 	gpChannelRestore();
 	gpTxQueueMaintenceClear();
+	g_gpBaseCtx.transmitChannelTimeoutEvt = NULL;
 	return -1;
+}
+
+static int gpTransmitChannelExpire(void *arg)
+{
+	(void)arg;
+	return zbi_timerNext(&gpChannelEvt, gpTransmitChannelExpireRun());
 }
 
 static bool gpKeyNonZero(const u8 *k)
@@ -88,22 +93,19 @@ extern u8 zclGpAttr_gpSharedSecKeyType;
 void gpSwitchToTransmitChannel(u8 operationChannel, u8 tempMasterTxChannel)
 {
 	g_gpBaseCtx.gpOperationalChannel = (u8)(operationChannel + GP_CHANNEL_BASE);
-	g_gpBaseCtx.transmitChannelTimeoutEvt = &gpChannelEvt;
-	/* A new call restarts the period. */
-	ev_unon_timer(&gpChannelEvt);
-	gpChannelEvt.cb = gpTransmitChannelExpire;
-	gpChannelEvt.data = NULL;
 	tl_zbMacChannelSet((u8)(tempMasterTxChannel + GP_CHANNEL_BASE));
-	ev_on_timer(&gpChannelEvt, GP_TRANSMIT_CHANNEL_MS);
+	/* A new call restarts the period. */
+	zbi_timerStart(&gpChannelEvt, gpTransmitChannelExpire, GP_TRANSMIT_CHANNEL_MS);
+	g_gpBaseCtx.transmitChannelTimeoutEvt = gpChannelEvt;
 }
 
 void gpTransmitChannelTimeoutStop(void)
 {
-	if (g_gpBaseCtx.transmitChannelTimeoutEvt == NULL ||
-	    !ev_timer_exist(g_gpBaseCtx.transmitChannelTimeoutEvt)) {
+	if (gpChannelEvt == NULL) {
 		return;
 	}
-	ev_unon_timer(g_gpBaseCtx.transmitChannelTimeoutEvt);
+	zbi_timerStop(&gpChannelEvt);
+	g_gpBaseCtx.transmitChannelTimeoutEvt = NULL;
 	gpChannelRestore();
 }
 

@@ -30,7 +30,7 @@
 
 /* ---- network update (all roles, nwk-join.md 11) ------------------------ */
 
-static ev_timer_event_t panChgTimer; /* adoption of the new PAN ID */
+static ev_timer_event_t *panChgTimer; /* adoption of the new PAN ID */
 
 #if !ZB_ROUTER_ROLE
 /* The change is complete: ZDO saves the network data on this status
@@ -65,9 +65,8 @@ static bool panStartMlme(void)
 }
 #endif
 
-static int panChgCb(void *data)
+static int panChgRun(void)
 {
-	(void)data;
 	if (!g_zbNwkCtx.panidUpdateRecv) {
 		return -1;
 	}
@@ -86,6 +85,12 @@ static int panChgCb(void *data)
 #endif
 }
 
+static int panChgCb(void *arg)
+{
+	(void)arg;
+	return zbi_timerNext(&panChgTimer, panChgRun());
+}
+
 /* Adopt newPan after nwkBroadcastDeliveryTime. */
 static void panChangeSchedule(u16 newPan)
 {
@@ -96,7 +101,7 @@ static void panChangeSchedule(u16 newPan)
 	}
 	g_zbNwkCtx.new_panid = newPan;
 	g_zbNwkCtx.panidUpdateRecv = 1;
-	nwk_timerStart(&panChgTimer, panChgCb, ms);
+	zbi_timerStart(&panChgTimer, panChgCb, ms);
 }
 
 /* Network update from the network (nwk-join.md 11). Checked: extended PAN
@@ -136,13 +141,13 @@ void nwk_updateDone(zb_buf_t *buf, u8 status)
 
 /* ---- state -------------------------------------------------------------- */
 
-static u32 startSec;              /* start of operation, for nwk_localConflict */
-static ev_timer_event_t rptTimer; /* network status 0x0D after its jitter */
+static u32 startSec;               /* start of operation, for nwk_localConflict */
+static ev_timer_event_t *rptTimer; /* network status 0x0D after its jitter */
 static bool rptPending;
 static u16 rptAddr;
-static ev_timer_event_t panWinTimer; /* window of the PAN ID conflict */
-static bool panReported;             /* a report of the PAN ID conflict was sent */
-static bool panSeenTwice;            /* the conflict is confirmed */
+static ev_timer_event_t *panWinTimer; /* window of the PAN ID conflict */
+static bool panReported;              /* a report of the PAN ID conflict was sent */
+static bool panSeenTwice;             /* the conflict is confirmed */
 
 /* Ignored in the first nwkBroadcastDeliveryTime of operation. */
 static bool windowOpen(void)
@@ -163,8 +168,8 @@ static void panConflictReset(void)
 
 static void panClear(void)
 {
-	nwk_timerStop(&panWinTimer);
-	nwk_timerStop(&panChgTimer);
+	zbi_timerStop(&panWinTimer);
+	zbi_timerStop(&panChgTimer);
 	panConflictReset();
 	g_zbNwkCtx.panidUpdateRecv = 0;
 }
@@ -262,11 +267,16 @@ static void reportFire(void)
 	tl_zbNwkAddrConflictStatusSend(NWK_BROADCAST_RX_ON_WHEN_IDLE, rptAddr, 0);
 }
 
-static int rptCb(void *data)
+static int rptRun(void)
 {
-	(void)data;
 	reportFire();
 	return -1;
+}
+
+static int rptCb(void *arg)
+{
+	(void)arg;
+	return zbi_timerNext(&rptTimer, rptRun());
 }
 
 /* The report for addr after a random delay. Another address still waiting
@@ -281,7 +291,7 @@ static void reportLater(u16 addr)
 	}
 	rptAddr = addr;
 	rptPending = TRUE;
-	nwk_timerStart(&rptTimer, rptCb, 1u + (u32)(zb_random() % CONFLICT_REPORT_JITTER_MS));
+	zbi_timerStart(&rptTimer, rptCb, 1u + (u32)(zb_random() % CONFLICT_REPORT_JITTER_MS));
 }
 
 /* A received report for addr: our own pending report for it is cancelled. */
@@ -289,7 +299,7 @@ static void reportCancel(u16 addr)
 {
 	if (rptPending && rptAddr == addr) {
 		rptPending = FALSE;
-		nwk_timerStop(&rptTimer);
+		zbi_timerStop(&rptTimer);
 	}
 }
 
@@ -467,13 +477,12 @@ void nwk_panIdHeard(u16 panId)
 
 /* End of the window in which PANs are collected, and later of the time in
  * which a report is not repeated. */
-static int panWinCb(void *data)
+static int panWinRun(void)
 {
 	u16 known[PANID_TABLE_SIZE];
 	u8 n = g_zbNwkCtx.known_panids_cnt;
 	u8 i;
 
-	(void)data;
 	if (!panSeenTwice || panReported || !g_zbNwkCtx.joined || g_zbNwkCtx.panidUpdateRecv) {
 		panConflictReset();
 		return -1;
@@ -493,6 +502,12 @@ static int panWinCb(void *data)
 	return (int)PAN_REPORT_HOLD_MS;
 }
 
+static int panWinCb(void *arg)
+{
+	(void)arg;
+	return zbi_timerNext(&panWinTimer, panWinRun());
+}
+
 /* A beacon with our PAN ID and another extended PAN ID (nwk-join.md 11). The
  * first one asks for beacons; the conflict acts only on the second. */
 void nwk_panIdBeacon(u16 panId, const u8 *extPanId)
@@ -509,7 +524,7 @@ void nwk_panIdBeacon(u16 panId, const u8 *extPanId)
 	g_zbNwkCtx.known_panids_cnt = 0;
 	panIdKnown(panId);
 	mac_beaconRequestSend();
-	nwk_timerStart(&panWinTimer, panWinCb, PAN_WINDOW_MS);
+	zbi_timerStart(&panWinTimer, panWinCb, PAN_WINDOW_MS);
 }
 
 /* Network report from a device (nwk-join.md 11). Only the manager acts. */
@@ -543,7 +558,7 @@ void nwk_conflictClear(void)
 {
 	startSec = zbi_uptimeSeconds();
 	rptPending = FALSE;
-	nwk_timerStop(&rptTimer);
+	zbi_timerStop(&rptTimer);
 	panClear();
 }
 

@@ -386,7 +386,7 @@ zdo_status_t zb_mgmtPermitJoinReq(u16 dstNwkAddr, u8 permitJoinDuration, u8 tcSi
 /* ---- own channel change of Mgmt_NWK_Update_req 0xFE --------------------- */
 
 #if ZB_ROUTER_ROLE || ZB_ED_ROLE
-static ev_timer_event_t ownChannelEvt;
+static ev_timer_event_t *ownChannelEvt;
 static u32 ownChannelMask;
 
 /* TRUE when mask holds exactly one channel of 11..26. */
@@ -396,9 +396,8 @@ static bool singleChannel(u32 mask)
 	       (mask & ~ZB_TRANSCEIVER_ALL_CHANNELS_MASK) == 0;
 }
 
-static int ownChannelCb(void *arg)
+static int ownChannelRun(void)
 {
-	(void)arg;
 #if ZB_ED_ROLE
 	/* An end device rejoins on the new channel (zdo.md 4.6). */
 	if (g_zbNwkCtx.joined) {
@@ -422,13 +421,16 @@ static int ownChannelCb(void *arg)
 	return -1; /* one shot */
 }
 
+static int ownChannelCb(void *arg)
+{
+	(void)arg;
+	return zbi_timerNext(&ownChannelEvt, ownChannelRun());
+}
+
 static void ownChannelLater(u32 mask)
 {
 	ownChannelMask = mask;
-	ev_unon_timer(&ownChannelEvt);
-	ownChannelEvt.cb = ownChannelCb;
-	ownChannelEvt.data = NULL;
-	ev_on_timer(&ownChannelEvt, ZBAPI_OWN_CHANNEL_MS);
+	zbi_timerStart(&ownChannelEvt, ownChannelCb, ZBAPI_OWN_CHANNEL_MS);
 }
 #endif
 

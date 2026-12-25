@@ -80,7 +80,7 @@ static void txStart(aps_tx_cache_list_t *e);
 static void txRetry(aps_tx_cache_list_t *e, u8 status);
 
 #if ZB_ED_ROLE
-static ev_timer_event_t edTimeoutEvt;
+static ev_timer_event_t *edTimeoutEvt;
 #endif
 
 /* ---- helpers ------------------------------------------------------------- */
@@ -193,11 +193,16 @@ void aps_nwkSend(zb_buf_t *buf, u8 *apdu, u8 len, u16 dst, u8 dstMode, u8 radius
 /* ---- confirms ------------------------------------------------------------ */
 
 #if ZB_ED_ROLE
+static int edTimeoutRun(void)
+{
+	nwkEndDevTimeoutReqSend((reqTimeoutEnum_t)g_zbNIB.endDevTimeoutDefault, 0);
+	return -1;
+}
+
 static int edTimeoutCb(void *arg)
 {
 	(void)arg;
-	nwkEndDevTimeoutReqSend((reqTimeoutEnum_t)g_zbNIB.endDevTimeoutDefault, 0);
-	return -1;
+	return zbi_timerNext(&edTimeoutEvt, edTimeoutRun());
 }
 #endif
 
@@ -217,12 +222,7 @@ static void devAnnounceConfirmed(u8 status)
 	}
 #if ZB_ED_ROLE
 	if (af_nodeDescStackRevisionGet() > 20) {
-		edTimeoutEvt.cb = edTimeoutCb;
-		edTimeoutEvt.data = NULL;
-		if (ev_timer_exist(&edTimeoutEvt)) {
-			ev_unon_timer(&edTimeoutEvt);
-		}
-		ev_on_timer(&edTimeoutEvt, ENDDEV_TIMEOUT_REQ_MS);
+		zbi_timerStart(&edTimeoutEvt, edTimeoutCb, ENDDEV_TIMEOUT_REQ_MS);
 	}
 #endif
 }

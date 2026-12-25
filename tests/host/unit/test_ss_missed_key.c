@@ -7,6 +7,7 @@
 #include "test.h"
 
 ss_info_base_t ss_ib;
+ev_timer_event_t *ss_devKeyTimer;
 aps_pib_attributes_t aps_ib;
 zb_info_t g_zbInfo;
 tl_zb_addr_map_t g_nwkAddrMap;

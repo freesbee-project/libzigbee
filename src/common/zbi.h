@@ -43,6 +43,11 @@ void zbi_inc32(void *counter);
 #define ZBI_DIAG(m)                                                                                \
 	(sizeof g_sysDiags.m == sizeof(u16) ? zbi_inc16(&g_sysDiags.m) : zbi_inc32(&g_sysDiags.m))
 
+/* Timers held only while they run (zb_timer.c). */
+void zbi_timerStart(ev_timer_event_t **t, ev_timer_callback_t cb, u32 ms);
+void zbi_timerStop(ev_timer_event_t **t);
+int zbi_timerNext(ev_timer_event_t **t, int next);
+
 /* One-second service (common.md 5). */
 void zbi_secondClockStart(void); /* idempotent; os_init calls it */
 u32 zbi_uptimeSeconds(void);     /* saturating */

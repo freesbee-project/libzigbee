@@ -82,7 +82,9 @@ static void w_expire(bool rxOne)
 	if (e == NULL) {
 		return;
 	}
+	e->isBusy = 1;
 	r = e->cb(e->data);
+	e->isBusy = 0;
 	w_trace("timer %d %d\n", rxOne, r);
 	if (r < 0) {
 		ev_unon_timer(e);

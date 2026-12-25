@@ -23,7 +23,7 @@
 /* Jitter added to each period, in ms: small against the period. */
 #define LNK_JITTER_MS    256u
 
-static ev_timer_event_t linkTimer;
+static ev_timer_event_t *linkTimer;
 
 static u32 linkPeriodMs(void)
 {
@@ -33,9 +33,8 @@ static u32 linkPeriodMs(void)
 /* One period: age the neighbours, then report. A period that is not joined does
  * neither. The period is read again for each run, so a change applies from the
  * next one (nwk-tables.md 1). */
-static int linkTimerCb(void *data)
+static int linkTimerRun(void)
 {
-	(void)data;
 	nwk_linkAgeOrSend();
 	if (g_zbNIB.linkStatusPeriod == 0) {
 		return -1;
@@ -43,9 +42,15 @@ static int linkTimerCb(void *data)
 	return (int)linkPeriodMs();
 }
 
+static int linkTimerCb(void *arg)
+{
+	(void)arg;
+	return zbi_timerNext(&linkTimer, linkTimerRun());
+}
+
 void tl_zbNwkLinkStatusStop(void)
 {
-	nwk_timerStop(&linkTimer);
+	zbi_timerStop(&linkTimer);
 }
 
 void tl_zbNwkLinkStatusStart(void)
@@ -53,8 +58,7 @@ void tl_zbNwkLinkStatusStart(void)
 	tl_zbNwkLinkStatusStop();
 	tl_zbNwkSendLinkStatus();
 	if (g_zbNIB.linkStatusPeriod != 0) {
-		linkTimer.cb = linkTimerCb;
-		ev_on_timer(&linkTimer, linkPeriodMs());
+		zbi_timerStart(&linkTimer, linkTimerCb, linkPeriodMs());
 	}
 }
 

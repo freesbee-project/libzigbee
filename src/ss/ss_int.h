@@ -27,6 +27,10 @@
 /* The next outgoing frame counter; FALSE when exhausted. */
 bool ss_frameCounterTake(u32 *counter);
 /* Expected incoming counter of the unique pair of addr. */
+#if !ZB_COORDINATOR_ROLE
+extern ev_timer_event_t *ss_devKeyTimer;
+#endif
+
 u32 ss_pairCounterGet(const u8 *addr);
 void ss_pairCounterSet(const u8 *addr, u32 value);
 

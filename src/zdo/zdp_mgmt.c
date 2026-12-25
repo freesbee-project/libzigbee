@@ -68,7 +68,7 @@ static u32 paKaSeen;
 #endif
 
 #if !ZB_ED_ROLE
-static ev_timer_event_t chgEvt; /* channel change of a router or coordinator */
+static ev_timer_event_t *chgEvt; /* channel change of a router or coordinator */
 static u8 chgChannel;
 #endif
 
@@ -651,9 +651,8 @@ static bool nwkUpdScanStart(void)
 /* Applies a channel change of a router or coordinator (zdo.md 6.16): the MAC
  * channel and the PIB value, the transmit statistics cleared, zb_info saved. */
 #if !ZB_ED_ROLE
-static int channelApplyCb(void *arg)
+static int channelApplyRun(void)
 {
-	(void)arg;
 	tl_zbMacChannelSet(chgChannel);
 	g_zbMacPib.phyChannelCur = chgChannel;
 	g_zbNIB.txTotal = 0;
@@ -662,13 +661,16 @@ static int channelApplyCb(void *arg)
 	return -1;
 }
 
+static int channelApplyCb(void *arg)
+{
+	(void)arg;
+	return zbi_timerNext(&chgEvt, channelApplyRun());
+}
+
 static void channelChangeLater(u8 ch, u32 ms)
 {
 	chgChannel = ch;
-	ev_unon_timer(&chgEvt);
-	chgEvt.cb = channelApplyCb;
-	chgEvt.data = NULL;
-	ev_on_timer(&chgEvt, ms);
+	zbi_timerStart(&chgEvt, channelApplyCb, ms);
 }
 #endif
 

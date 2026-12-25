@@ -82,7 +82,6 @@ bool ss_cmdSend(u16 dst, const u8 *dstExt, const u8 *cmd, u8 len, u8 handle, u8 
 #if !ZB_COORDINATOR_ROLE
 
 /* Verify-Key timer of the key under negotiation (ss.md 8.1): ssTimeoutPeriod. */
-static ev_timer_event_t s_devKeyTimer;
 static int devKeyTimeoutCb(void *data);
 
 static bool ownIeee(const u8 *ieee)
@@ -166,21 +165,22 @@ static bool fromTc(const ss_apsCmdInd_t *ind, const u8 *srcField)
 
 static void devKeyTimerStart(void)
 {
-	if (ev_timer_exist(&s_devKeyTimer)) {
-		ev_unon_timer(&s_devKeyTimer);
-	}
-	s_devKeyTimer.cb = devKeyTimeoutCb;
-	s_devKeyTimer.data = NULL;
-	ev_on_timer(&s_devKeyTimer, ss_ib.ssTimeoutPeriod);
+	zbi_timerStart(&ss_devKeyTimer, devKeyTimeoutCb, ss_ib.ssTimeoutPeriod);
+	g_ssDevKeyPair.pTimeoutEvt = ss_devKeyTimer;
 }
 
 /* The key under negotiation was not confirmed in time (ss.md 8.1). */
-static int devKeyTimeoutCb(void *data)
+static int devKeyTimeoutRun(void)
 {
-	(void)data;
 	ss_pendingKeyDrop();
 	bdb_retrieveTcLinkKeyDone(ZDO_TIMEOUT);
-	return 0;
+	return -1;
+}
+
+static int devKeyTimeoutCb(void *arg)
+{
+	(void)arg;
+	return zbi_timerNext(&ss_devKeyTimer, devKeyTimeoutRun());
 }
 
 /* Verify-Key to the TC: own IEEE address and the keyed hash of the key
@@ -313,7 +313,6 @@ static void transportTcKey(const ss_apsCmdInd_t *ind)
 	kp->apsLinkKeyType = SS_UNIQUE_LINK_KEY;
 	kp->used = 1;
 	ss_ib.tcLinkKeyType = SS_UNIQUE_LINK_KEY;
-	g_ssDevKeyPair.pTimeoutEvt = &s_devKeyTimer;
 	devKeyTimerStart();
 	sendVerifyKey(ind->srcAddr, kp->linkKey);
 }

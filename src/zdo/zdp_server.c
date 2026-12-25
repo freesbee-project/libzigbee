@@ -668,13 +668,13 @@ static u8 edbJobN;
 static u8 edbCur;
 static bool edbBind;
 static bool edbFirst;
-static ev_timer_event_t edbTimer;
+static ev_timer_event_t *edbTimer;
 
 static int edbTimeout(void *arg);
 
 static void edbDisarm(void)
 {
-	ev_unon_timer(&edbTimer);
+	zbi_timerStop(&edbTimer);
 }
 
 static void edbFinish(void)
@@ -685,20 +685,23 @@ static void edbFinish(void)
 
 static void edbArm(void)
 {
-	edbDisarm();
-	edbTimer.cb = edbTimeout;
-	ev_on_timer(&edbTimer, ZDP_EDB_WAIT_MS);
+	zbi_timerStart(&edbTimer, edbTimeout, ZDP_EDB_WAIT_MS);
 }
 
 /* Timer: the partner did not come, or a step got no response. */
-static int edbTimeout(void *arg)
+static int edbTimeoutRun(void)
 {
-	(void)arg;
 	if (edbState == EDB_HELD) {
 		edbReply(edb.held.nwk, edb.held.tsn, ZDO_TIMEOUT);
 	}
 	edbState = EDB_IDLE;
 	return -1;
+}
+
+static int edbTimeout(void *arg)
+{
+	(void)arg;
+	return zbi_timerNext(&edbTimer, edbTimeoutRun());
 }
 
 static void edbStepSend(void);

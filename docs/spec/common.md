@@ -269,6 +269,13 @@ Starting the service shall never fail for lack of resources. The timers of
 `ev_timer_taskPost` come from a pool of 24 entries that may be used up;
 `ev_on_timer` with an event object owned by the caller does not depend on it.
 
+**Timers of rarely used services** (PAN ID and address conflicts, channel
+change, leave, fragmentation, GP channel, End Device Bind, the waits of the
+security services, link status) come from that pool and are held only while
+they run, to save RAM (`zb_timer.c`). Their times are unchanged and they add no
+wakeups. A callback that stops or restarts its own timer leaves the slot it
+runs in to end by itself.
+
 ## 6. Start-up order
 
 Cold start: event buffers, software timers, queues, packet buffers, one-second

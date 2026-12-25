@@ -45,11 +45,31 @@ void ev_unon_timer(ev_timer_event_t *e)
 	}
 }
 
+/* A slot of the pool that no running timer has. */
+ev_timer_event_t *ev_timer_taskPost(ev_timer_callback_t cb, void *arg, u32 ms)
+{
+	static ev_timer_event_t pool[T_TIMERS];
+	int i;
+
+	for (i = 0; i < T_TIMERS; i++) {
+		if (t_timerSlot(&pool[i]) < 0 && !pool[i].isBusy) {
+			pool[i].cb = cb;
+			pool[i].data = arg;
+			ev_on_timer(&pool[i], ms);
+			return &pool[i];
+		}
+	}
+	return NULL;
+}
+
 /* Runs the callback of a timer as if it had expired. */
 static void t_expire(ev_timer_event_t *e)
 {
-	int r = e->cb(e->data);
+	int r;
 
+	e->isBusy = 1;
+	r = e->cb(e->data);
+	e->isBusy = 0;
 	if (r < 0) {
 		ev_unon_timer(e);
 	} else if (r > 0) {
