@@ -164,13 +164,14 @@ static u8 mismatchStatus(u16 addr, bool descriptor)
 #endif
 }
 
-/* Application endpoints 1..240 that are registered, ascending, at most max. */
+/* Registered endpoints up to the Green Power one, ascending, at most max
+ * (zdo.md 6.4). */
 static u8 appEndpoints(u8 *list, u8 max)
 {
 	u16 ep;
 	u8 n = 0;
 
-	for (ep = 1; ep <= ZDP_EP_MAX && n < max; ep++) {
+	for (ep = 1; ep <= ZDP_EP_GP && n < max; ep++) {
 		if (af_simpleDescGet((u8)ep) != NULL) {
 			list[n++] = (u8)ep;
 		}
@@ -511,7 +512,7 @@ static u8 matchRsp(const aps_data_ind_t *ind, const u8 *a, u8 *pdu)
 		return 5;
 	}
 
-	for (ep = 1; ep <= ZDP_EP_MAX && cnt < ZDP_ACTIVE_EP_MAX; ep++) {
+	for (ep = 1; ep <= ZDP_EP_GP && cnt < ZDP_ACTIVE_EP_MAX; ep++) {
 		const af_simple_descriptor_t *sd = af_simpleDescGet(ep);
 
 		if (sd == NULL ||
