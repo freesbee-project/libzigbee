@@ -103,35 +103,67 @@ static bool nwkSlotFor(u8 seq, u8 *slot)
  * (R22 4.3.1.2), and frames under the previous key are still accepted. One
  * place per neighbour table entry. It names the device and the key by some of
  * their octets, so a place never passes to another device that takes the entry,
- * and nothing has to be cleared when the keys change. */
+ * and nothing has to be cleared when the keys change. The places are taken,
+ * an event buffer for each PREV_CHUNK of them, when first written and then
+ * stay. A frame whose counter cannot be kept is dropped, so a missing place
+ * has nothing to tell. */
 #define PREV_ADDR_TAG 4 /* the low octets of an address differ per device */
 #define PREV_KEY_TAG  2
+#define PREV_CHUNK    13 /* the places of one buffer */
 
-static struct {
-	u32 expected; /* 0: nothing kept */
+typedef struct {
+	u8 expected[4]; /* 0: nothing kept */
 	u8 ext[PREV_ADDR_TAG];
 	u8 key[PREV_KEY_TAG];
-} prevCnt[TL_ZB_NEIGHBOR_TABLE_NUM];
+} prevCnt_t; /* octets only: no padding */
+
+#define PREV_PLACES (TL_ZB_NEIGHBOR_TABLE_NUM < PREV_CHUNK ? TL_ZB_NEIGHBOR_TABLE_NUM : PREV_CHUNK)
+
+static prevCnt_t *prevTab[(TL_ZB_NEIGHBOR_TABLE_NUM + PREV_CHUNK - 1) / PREV_CHUNK];
+
+/* The place of an entry; NULL when its buffer is not there, and with take set
+ * cannot be had. */
+static prevCnt_t *prevPlace(const tl_zb_normal_neighbor_entry_t *e, bool take)
+{
+	u8 i = (u8)(e - g_zb_neighborTbl.neighborTbl);
+	prevCnt_t **chunk = &prevTab[i / PREV_CHUNK];
+
+	if (*chunk == NULL) {
+		if (!take) {
+			return NULL;
+		}
+		*chunk = (prevCnt_t *)ev_buf_allocate(PREV_PLACES * sizeof(prevCnt_t));
+		if (*chunk == NULL) {
+			return NULL;
+		}
+		memset(*chunk, 0, PREV_PLACES * sizeof(prevCnt_t));
+	}
+	return *chunk + i % PREV_CHUNK;
+}
 
 static u32 prevGet(const tl_zb_normal_neighbor_entry_t *e, const u8 *ext, const u8 *key)
 {
-	u8 i = (u8)(e - g_zb_neighborTbl.neighborTbl);
+	const prevCnt_t *p = prevPlace(e, FALSE);
 
-	if (memcmp(prevCnt[i].ext, ext, PREV_ADDR_TAG) != 0 ||
-	    memcmp(prevCnt[i].key, key, PREV_KEY_TAG) != 0) {
+	if (p == NULL || memcmp(p->ext, ext, PREV_ADDR_TAG) != 0 ||
+	    memcmp(p->key, key, PREV_KEY_TAG) != 0) {
 		return 0;
 	}
-	return prevCnt[i].expected;
+	return zbi_get32(p->expected);
 }
 
-static void prevSet(const tl_zb_normal_neighbor_entry_t *e, const u8 *ext, const u8 *key,
+static bool prevSet(const tl_zb_normal_neighbor_entry_t *e, const u8 *ext, const u8 *key,
 		    u32 expected)
 {
-	u8 i = (u8)(e - g_zb_neighborTbl.neighborTbl);
+	prevCnt_t *p = prevPlace(e, TRUE);
 
-	memcpy(prevCnt[i].ext, ext, PREV_ADDR_TAG);
-	memcpy(prevCnt[i].key, key, PREV_KEY_TAG);
-	prevCnt[i].expected = expected;
+	if (p == NULL) {
+		return FALSE;
+	}
+	memcpy(p->ext, ext, PREV_ADDR_TAG);
+	memcpy(p->key, key, PREV_KEY_TAG);
+	zbi_put32(p->expected, expected);
+	return TRUE;
 }
 
 /* CCM* over [aad][payload][MIC] in place. The nonce carries the own address,
@@ -275,8 +307,8 @@ bool ss_nwkUnsecure(zb_buf_t *buf, u8 *frame, u8 hdrLen, u8 *len, u16 macSrc)
 				e->age = 0;
 				if (e->keySeqNum == seq) {
 					e->incomingFrameCnt = counter + 1;
-				} else {
-					prevSet(e, aux + 5, key, counter + 1);
+				} else if (!prevSet(e, aux + 5, key, counter + 1)) {
+					goto drop;
 				}
 			}
 			*len = (u8)(total - SS_MIC_LEN);
@@ -289,9 +321,9 @@ bool ss_nwkUnsecure(zb_buf_t *buf, u8 *frame, u8 hdrLen, u8 *len, u16 macSrc)
 
 		/* The counter of the key the neighbour leaves is kept. */
 		if (e->keySeqNum != seq && e->incomingFrameCnt != 0 &&
-		    nwkSlotFor(e->keySeqNum, &old)) {
-			prevSet(e, aux + 5, ss_ib.nwkSecurMaterialSet[old].key,
-				e->incomingFrameCnt);
+		    nwkSlotFor(e->keySeqNum, &old) &&
+		    !prevSet(e, aux + 5, ss_ib.nwkSecurMaterialSet[old].key, e->incomingFrameCnt)) {
+			goto drop;
 		}
 		e->incomingFrameCnt = counter + 1;
 		e->keySeqNum = seq;

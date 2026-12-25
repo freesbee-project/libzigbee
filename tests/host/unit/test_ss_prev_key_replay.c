@@ -19,8 +19,19 @@ const u8 linkKeyDistributedMaster[16];
 
 tl_zb_neighbor_entry_t g_zb_neighborTbl;
 /* The entry of the sender, in the table as in the stack. */
-#define sender g_zb_neighborTbl.neighborTbl[1]
+#define sender g_zb_neighborTbl.neighborTbl[at]
+static int at = 1;
 static u32 counter = 100;
+
+static bool noBuffers;
+
+u8 *ev_buf_allocate(u16 size)
+{
+	static u8 pool[4][160];
+	static u8 used;
+
+	return !noBuffers && size <= sizeof pool[0] && used < 4 ? pool[used++] : NULL;
+}
 
 bool ss_frameCounterTake(u32 *c)
 {
@@ -80,8 +91,13 @@ int main(void)
 	CHECK(receive(late));
 	CHECK(!receive(late));
 
-	/* The sender switches: the old counter is not lost. */
+	/* The sender switches: the old counter is not lost. With no buffer to
+	 * keep it the frame is dropped and the entry stays. */
 	make(newer, 1);
+	noBuffers = true;
+	CHECK(!receive(newer));
+	CHECK(sender.keySeqNum == 0);
+	noBuffers = false;
 	CHECK(receive(newer));
 	CHECK(!receive(first));
 	CHECK(!receive(late));
@@ -105,5 +121,17 @@ int main(void)
 		CHECK(!receive(other));
 		counter = kept;
 	}
+
+	/* An entry that counts for the active key only, its place not taken
+	 * yet: a previous-key frame is dropped while its counter cannot be
+	 * kept. */
+	at = 14;
+	sender.keySeqNum = 1;
+	make(late, 0);
+	noBuffers = true;
+	CHECK(!receive(late));
+	noBuffers = false;
+	CHECK(receive(late));
+	CHECK(!receive(late));
 	return t_failed != 0;
 }
