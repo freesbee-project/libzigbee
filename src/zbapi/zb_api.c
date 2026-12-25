@@ -187,7 +187,9 @@ u8 zb_setPollRate(u32 newRate)
 u32 zb_getPollRate(void)
 {
 #if ZB_ED_ROLE
-	return g_zbNwkCtx.joined ? zdo_af_get_syn_rate() : 0;
+	/* The period that runs: the poll after a join does not use the
+	 * attribute. */
+	return g_zbNwkCtx.joined ? zdo_pollPeriod() : 0;
 #else
 	return 0;
 #endif

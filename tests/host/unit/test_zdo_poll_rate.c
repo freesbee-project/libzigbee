@@ -1,7 +1,8 @@
-/* SOURCES: src/zdo/zdo.c src/zdo/zdo_leave.c
+/* SOURCES: src/zdo/zdo.c src/zdo/zdo_leave.c src/zbapi/zb_api.c
  * ROLE: ed */
 /* zb_setPollRate is compared with the polling that runs, not only with the
- * last value set (zdo.md 4.11). */
+ * last value set (zdo.md 4.11); zb_getPollRate is the period that runs, also
+ * the 500 ms after a join, which do not use the attribute (zbapi.md). */
 #include "zbi.h"
 #include "zdo_int.h"
 #include "zdo_if.h"
@@ -15,6 +16,9 @@ ss_info_base_t ss_ib;
 const addrExt_t g_zero_addr;
 const zdo_attrCfg_t zdoCfgAttrDefault;
 
+u8 APS_BINDING_TABLE_SIZE;
+aps_binding_entry_t g_apsBindingTbl[1];
+
 static u32 period(void)
 {
 	ev_timer_event_t *t = t_running();
@@ -25,6 +29,12 @@ static u32 period(void)
 int main(void)
 {
 	g_zbNwkCtx.joined = 1;
+
+	/* The poll that follows a join, the attribute still 0. */
+	zdo_pollStart(500);
+	CHECK(zb_getPollRate() == 500);
+	zdo_pollStop();
+	CHECK(zb_getPollRate() == 0);
 
 	zdo_af_set_syn_rate(3000);
 	CHECK(period() == 3000);
