@@ -148,7 +148,7 @@ static u8 *brcPayload(brcJob_t *p)
 {
 	return (u8 *)(p + 1);
 }
-static ev_timer_event_t brcTimer;
+static ev_timer_event_t *brcTimer;
 
 static void brcDropKeep(u8 i)
 {
@@ -204,9 +204,8 @@ static int brcTick(void *data);
 
 static void brcArm(void)
 {
-	if (!ev_timer_exist(&brcTimer)) {
-		brcTimer.cb = brcTick;
-		ev_on_timer(&brcTimer, BRC_TICK_MS);
+	if (brcTimer == NULL) {
+		zbi_timerStart(&brcTimer, brcTick, BRC_TICK_MS);
 	}
 }
 
@@ -404,7 +403,7 @@ static int brcTick(void *data)
 			work = TRUE;
 		}
 	}
-	return work ? (int)BRC_TICK_MS : -1;
+	return zbi_timerNext(&brcTimer, work ? (int)BRC_TICK_MS : -1);
 }
 
 /* A received frame of a new record: keep it for its relay and for the copies
@@ -631,7 +630,7 @@ void nwk_brcClear(void)
 	u8 i, n = brcNum();
 
 #if ZB_ROUTER_ROLE
-	nwk_timerStop(&brcTimer);
+	zbi_timerStop(&brcTimer);
 #endif
 	for (i = 0; i < n; i++) {
 		brcRelease(i);

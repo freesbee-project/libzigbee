@@ -50,9 +50,9 @@ static struct {
 	u8 origChannel;    /* own network before a rejoin */
 } _attribute_aligned_(4) g_join;
 
-static ev_timer_event_t g_waitEvt; /* rejoin response wait, with the data polls */
-static u32 g_waitLeft;             /* ms of the wait behind the running period */
-static u32 g_pollMs;               /* 0: the receiver is on, no polls */
+static ev_timer_event_t *g_waitEvt; /* rejoin response wait, with the data polls */
+static u32 g_waitLeft;              /* ms of the wait behind the running period */
+static u32 g_pollMs;                /* 0: the receiver is on, no polls */
 /* Set while a timer callback runs: the callback's own timer is not stopped
  * from inside it (its return value stops it). */
 static bool g_waitFiring;
@@ -65,8 +65,8 @@ static int joinWaitCb(void *data);
 
 static void stopWait(void)
 {
-	if (!g_waitFiring && ev_timer_exist(&g_waitEvt)) {
-		ev_unon_timer(&g_waitEvt);
+	if (!g_waitFiring) {
+		zbi_timerStop(&g_waitEvt);
 	}
 }
 
@@ -84,9 +84,7 @@ static void waitTimerStart(u32 ms, u32 pollMs)
 	stopWait();
 	g_waitLeft = ms;
 	g_pollMs = pollMs;
-	g_waitEvt.cb = joinWaitCb;
-	g_waitEvt.data = NULL;
-	ev_on_timer(&g_waitEvt, waitPeriod());
+	zbi_timerStart(&g_waitEvt, joinWaitCb, waitPeriod());
 }
 
 /* macResponseWaitTime, 15.36 ms per unit, rounded up. */
@@ -318,7 +316,7 @@ static int joinWaitCb(void *data)
 		}
 	}
 	g_waitFiring = FALSE;
-	return again;
+	return zbi_timerNext(&g_waitEvt, again);
 }
 
 /* Puts the parent into the address map and the neighbour table. ne holds

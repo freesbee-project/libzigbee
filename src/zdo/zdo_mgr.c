@@ -49,8 +49,8 @@ static bool procRejoined; /* the start is a rejoin or direct join */
 static bool tcRejoin;     /* a Trust Center rejoin runs */
 
 /* The one manager timer: procedures exclude each other. A callback stops it
- * first and returns 0: whether it runs again is then up to tmStart(). */
-static ev_timer_event_t mgrTmr;
+ * first and returns -1: whether it runs again is then up to tmStart(). */
+static ev_timer_event_t *mgrTmr;
 
 static struct {
 	u32 chans;
@@ -106,15 +106,12 @@ static const u8 *rejoinExtPan(void)
 
 static void tmStop(void)
 {
-	ev_unon_timer(&mgrTmr);
+	zbi_timerStop(&mgrTmr);
 }
 
 static void tmStart(ev_timer_callback_t cb, u32 ms)
 {
-	tmStop();
-	mgrTmr.cb = cb;
-	mgrTmr.data = NULL;
-	ev_on_timer(&mgrTmr, ms);
+	zbi_timerStart(&mgrTmr, cb, ms);
 }
 
 /* Hand an NLME request to NWK. The buffer stays the caller's on FALSE. */
@@ -145,7 +142,7 @@ static int keyCb(void *data)
 		tl_zbNeighborTableInit();
 		startDone(ZDO_NOT_AUTHORIZED);
 	}
-	return 0;
+	return -1;
 }
 
 /* The result of a start procedure (zdo.md 4.8). Ends the procedure: exactly
@@ -319,7 +316,7 @@ static int discTimerCb(void *data)
 	if (disc.active && !discTry()) {
 		tmStart(discTimerCb, MGR_RETRY_MS);
 	}
-	return 0;
+	return -1;
 }
 
 void zdo_nlmeDiscoveryCnf(void *buf)
@@ -738,7 +735,7 @@ static int rbAttemptCb(void *data)
 	(void)data;
 	tmStop();
 	rbAttempt();
-	return 0;
+	return -1;
 }
 
 static int rbPhaseCb(void *data)
@@ -746,7 +743,7 @@ static int rbPhaseCb(void *data)
 	(void)data;
 	tmStop();
 	rbPhaseEnd();
-	return 0;
+	return -1;
 }
 
 static int rbBackoffCb(void *data)
@@ -754,7 +751,7 @@ static int rbBackoffCb(void *data)
 	(void)data;
 	tmStop();
 	rbFastStart();
-	return 0;
+	return -1;
 }
 
 zdo_status_t zdo_nwkRejoinWithBackOff(u32 scanChannels, u8 scanDuration)
