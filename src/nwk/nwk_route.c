@@ -31,12 +31,24 @@
 
 /* The destination, the identifier, the group flag and the originator of the
  * request are those of rreq and of hdr: kept there only, every place costs RAM. */
+/* The fields of the NWK header of a request that are sent again. The others
+ * are absent from a request, or follow from these. */
+typedef struct {
+	u16 dstAddr;
+	u16 srcAddr;
+	nwkFrameCtrl_t frameControl;
+	nwkMcastCtrl_t mcastControl;
+	u8 radius;
+	u8 seqNum;
+	extAddr_t srcIeeeAddr;
+} rreqHdr_t;
+
 typedef struct {
 	ev_timer_event_t *timer;
 	u16 sender;     /* MAC sender of the cheapest request (foreign) */
 	u8 forwardCost; /* cheapest path cost back to the originator */
 	u8 residCost;   /* cheapest reply seen */
-	nwk_hdr_t hdr;  /* header of the request, as it is sent */
+	rreqHdr_t hdr;  /* header of the request, as it is sent */
 	nwkCmd_routeReq_t rreq;
 	u8 expiry; /* s left */
 	u8 toSend; /* transmissions still to make by the timer */
@@ -350,10 +362,19 @@ static void rdiscSend(const rdisc_t *d)
 {
 	nwk_frame_t f;
 	nwkCmd_t cmd;
+	nwk_hdr_t h;
 
+	memset(&h, 0, sizeof h);
+	h.dstAddr = d->hdr.dstAddr;
+	h.srcAddr = d->hdr.srcAddr;
+	h.frameControl = d->hdr.frameControl;
+	h.mcastControl = d->hdr.mcastControl;
+	h.radius = d->hdr.radius;
+	h.seqNum = d->hdr.seqNum;
+	memcpy(h.srcIeeeAddr, d->hdr.srcIeeeAddr, sizeof(extAddr_t));
 	cmd.cmdId = NWK_CMD_ROUTE_REQUEST;
 	cmd.rreq = d->rreq;
-	if (nwk_cmdFrame(&f, &d->hdr, &cmd, NWK_INTERNAL_ROUTE_REQ_CMD_HANDLE)) {
+	if (nwk_cmdFrame(&f, &h, &cmd, NWK_INTERNAL_ROUTE_REQ_CMD_HANDLE)) {
 		nwk_frameTransmit(&f, MAC_SHORT_ADDR_BROADCAST);
 	}
 }
@@ -433,6 +454,17 @@ static void rdiscExpire(rdisc_t *d)
 
 /* ---- route request ----------------------------------------------------- */
 
+static void rreqHdrSave(rreqHdr_t *s, const nwk_hdr_t *h)
+{
+	s->dstAddr = h->dstAddr;
+	s->srcAddr = h->srcAddr;
+	s->frameControl = h->frameControl;
+	s->mcastControl = h->mcastControl;
+	s->radius = h->radius;
+	s->seqNum = h->seqNum;
+	memcpy(s->srcIeeeAddr, h->srcIeeeAddr, sizeof(extAddr_t));
+}
+
 /* Header and command of a route request. The header carries 0xfffc; the
  * destination IEEE address is added when it is known (unicast). */
 static void rreqBuild(nwkCmd_t *cmd, nwk_hdr_t *h, u16 dst, bool group, u8 manyToOne, u8 reqId,
@@ -476,8 +508,10 @@ static bool routeDiscoverWith(u16 dst, bool group, u8 radius)
 	d->expiry = RDISC_LIFE_S;
 	{
 		nwkCmd_t cmd;
+		nwk_hdr_t h;
 
-		rreqBuild(&cmd, &d->hdr, dst, group, 0, ++rreqSeq, radius);
+		rreqBuild(&cmd, &h, dst, group, 0, ++rreqSeq, radius);
+		rreqHdrSave(&d->hdr, &h);
 		d->rreq = cmd.rreq;
 	}
 	rdiscSend(d);
@@ -559,14 +593,11 @@ static void rreqRelayStart(rdisc_t *d, const nwk_rx_t *rx, const nwkCmd_t *cmd, 
 {
 	u32 delay = 2u * (RREQ_JITTER_BASE_MS + zb_random() % RREQ_JITTER_SPAN_MS);
 
-	d->hdr = rx->hdr;
+	rreqHdrSave(&d->hdr, &rx->hdr);
 	d->hdr.radius--;
 	d->hdr.frameControl.endDevInitiator = 0;
 	d->hdr.frameControl.srcRoute = 0;
 	d->hdr.frameControl.dstIEEEAddr = 0;
-	d->hdr.srcRouteSubframe.relayCnt = 0;
-	d->hdr.srcRouteSubframe.relayIdx = 0;
-	d->hdr.srcRouteSubframe.relayList = NULL;
 	d->rreq = cmd->rreq;
 	d->rreq.pathCost = total;
 	d->toSend = 1 + NWKC_RREQ_RETRIES;
