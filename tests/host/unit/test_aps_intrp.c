@@ -168,6 +168,27 @@ static void send(u8 mode, u16 dst, u8 handle, u8 len)
 	aps_interPanSend(&buf);
 }
 
+static bool noEvBuf;
+static int evHeld;
+
+u8 *ev_buf_allocate(u16 size)
+{
+	static u32 mem[64];
+
+	if (noEvBuf || size > sizeof mem || evHeld != 0) {
+		return NULL;
+	}
+	evHeld++;
+	return (u8 *)mem;
+}
+
+buf_sts_t ev_buf_free(u8 *p)
+{
+	(void)p;
+	evHeld--;
+	return BUFFER_SUCC;
+}
+
 static void sending(void)
 {
 	aps_data_req_t r;
@@ -205,6 +226,17 @@ static void sending(void)
 	len_ = 0;
 	log_[0] = 0;
 	CHECK(!aps_interPanConfirm(0x40, 0));
+
+	/* The slots are held while a confirm is awaited, and without a buffer
+	 * for them the request is refused. */
+	CHECK(aps_interPanConfirm(9, 0) && aps_interPanConfirm(10, 0));
+	CHECK(evHeld == 0);
+	noEvBuf = true;
+	len_ = 0;
+	log_[0] = 0;
+	send(APS_SHORT_DSTADDR_WITHEP, 1, 15, 0);
+	CHECK(saw("free cnf m2 e3/9 c1000 h15 n66 st174 ") && !aps_interPanConfirm(15, 0));
+	noEvBuf = false;
 
 	/* Refused, with the confirm at once. */
 	send(APS_DSTADDR_EP_NOTPRESETNT, 1, 12, 1);

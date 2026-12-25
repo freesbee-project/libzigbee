@@ -11,6 +11,7 @@
 #include "nwk_nib.h"
 #include "zb_af.h"
 #include "zb_task_queue.h"
+#include "ev_buffer.h"
 #include "tl_zb_mac.h"
 
 #define INTRP_STUB_OFF    96
@@ -27,23 +28,44 @@ typedef char apsIntrpReq[(INTRP_STUB_OFF >= sizeof(aps_data_req_t)) ? 1 : -1];
  * (aps.md 9). No header names the accessor; see the report. */
 u16 aps_interPanPeerPanId;
 
-/* What the confirm of a sent frame needs. NWK reports only the handle. */
+/* What the confirm of a sent frame needs; NWK reports only the handle. The
+ * slots are one event buffer, held while any confirm is awaited. */
 #define INTRP_PENDING 4
+#define INTRP_SIZE    (INTRP_PENDING * sizeof(apsdeDataConf_t))
 
 /* A slot is busy while status is set. */
-static apsdeDataConf_t intrpPending[INTRP_PENDING];
+static apsdeDataConf_t *intrpPending;
 
 /* The oldest slot is reused when all are busy. */
 static u8 intrpNext;
 
+static void intrpRelease(void)
+{
+	u8 i;
+
+	for (i = 0; i < INTRP_PENDING; i++) {
+		if (intrpPending[i].status) {
+			return;
+		}
+	}
+	(void)ev_buf_free((u8 *)intrpPending);
+	intrpPending = NULL;
+}
+
 bool aps_interPanConfirm(u8 handle, u8 status)
 {
-	apsdeDataConf_t *c;
+	apsdeDataConf_t *c, cnf;
 
+	if (intrpPending == NULL) {
+		return FALSE;
+	}
 	for (c = intrpPending; c < intrpPending + INTRP_PENDING; c++) {
 		if (c->status && c->handle == handle) {
+			cnf = *c;
+			cnf.status = FALSE;
 			c->status = FALSE;
-			aps_confirm(c, status);
+			intrpRelease();
+			aps_confirm(&cnf, status);
 			return TRUE;
 		}
 	}
@@ -115,6 +137,14 @@ void aps_interPanSend(zb_buf_t *buf)
 	}
 	memcpy(buf->buf, &nr, sizeof nr);
 	if (req.handle < 0x40) {
+		if (intrpPending == NULL) {
+			intrpPending = (apsdeDataConf_t *)ev_buf_allocate(INTRP_SIZE);
+			if (intrpPending == NULL) {
+				status = APS_STATUS_TABLE_FULL;
+				goto fail;
+			}
+			memset(intrpPending, 0, INTRP_SIZE);
+		}
 		intrpCnfFill(&intrpPending[intrpNext], &req);
 		intrpNext = (u8)((intrpNext + 1) % INTRP_PENDING);
 	}

@@ -7,6 +7,7 @@
  * destination of the command, from the moment the command is handed on until
  * its transmission ends (nwk_leaveDone). */
 #include "zbi.h"
+#include "ev_buffer.h"
 #include "zb_buffer.h"
 #include "zb_task_queue.h"
 #include "tl_zb_mac.h"
@@ -26,13 +27,23 @@ typedef struct {
 	bool used;
 } _attribute_aligned_(4) leaveSlot_t;
 
-static leaveSlot_t leaveSlots[LEAVE_SLOTS];
+/* One event buffer, held while a LEAVE command awaits its confirm. */
+#define LEAVE_SIZE (LEAVE_SLOTS * sizeof(leaveSlot_t))
 
-/* Returns the index of the new slot, or -1 when the table is full. */
+static leaveSlot_t *leaveSlots;
+
+/* Returns the index of the new slot, or -1 when there is none. */
 static int leaveSlotPush(u16 dst, const u8 *ext, bool rejoin)
 {
 	int i;
 
+	if (leaveSlots == NULL) {
+		leaveSlots = (leaveSlot_t *)ev_buf_allocate(LEAVE_SIZE);
+		if (leaveSlots == NULL) {
+			return -1;
+		}
+		memset(leaveSlots, 0, LEAVE_SIZE);
+	}
 	for (i = 0; i < LEAVE_SLOTS; i++) {
 		if (!leaveSlots[i].used) {
 			leaveSlots[i].dst = dst;
@@ -47,7 +58,16 @@ static int leaveSlotPush(u16 dst, const u8 *ext, bool rejoin)
 
 static void leaveSlotDrop(int idx)
 {
+	int i;
+
 	leaveSlots[idx].used = FALSE;
+	for (i = 0; i < LEAVE_SLOTS; i++) {
+		if (leaveSlots[i].used) {
+			return;
+		}
+	}
+	(void)ev_buf_free((u8 *)leaveSlots);
+	leaveSlots = NULL;
 }
 
 /* Takes the oldest slot for dst; FALSE when there is none. */
@@ -55,10 +75,13 @@ static bool leaveSlotPop(u16 dst, leaveSlot_t *out)
 {
 	int i;
 
+	if (leaveSlots == NULL) {
+		return FALSE;
+	}
 	for (i = 0; i < LEAVE_SLOTS; i++) {
 		if (leaveSlots[i].used && leaveSlots[i].dst == dst) {
 			*out = leaveSlots[i];
-			leaveSlots[i].used = FALSE;
+			leaveSlotDrop(i);
 			return TRUE;
 		}
 	}

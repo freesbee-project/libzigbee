@@ -15,6 +15,7 @@
 #include "nwk_neighbor.h"
 #include "nwk_addr_map.h"
 #include "ev_timer.h"
+#include "ev_buffer.h"
 #include "zb_buffer.h"
 
 #define ZDP_RSP_MAX         ZDO_CMD_PAYLOAD_MAX
@@ -658,16 +659,21 @@ enum {
 	EDB_RUNNING /* requests are being sent, one at a time */
 };
 
+/* The data of a procedure is an event buffer, held while one runs. */
+typedef struct {
+	/* The held request and the running jobs never exist together. */
+	union {
+		edbReq_t held;
+		edbRun_t run;
+	} u;
+	u8 jobN;
+	u8 cur;
+	bool bind;
+	bool first;
+} _attribute_aligned_(4) edbData_t;
+
 static u8 edbState;
-/* The held request and the running jobs never exist together. */
-static union {
-	edbReq_t held;
-	edbRun_t run;
-} edb;
-static u8 edbJobN;
-static u8 edbCur;
-static bool edbBind;
-static bool edbFirst;
+static edbData_t *edb;
 static ev_timer_event_t *edbTimer;
 
 static int edbTimeout(void *arg);
@@ -681,6 +687,10 @@ static void edbFinish(void)
 {
 	edbState = EDB_IDLE;
 	edbDisarm();
+	if (edb != NULL) {
+		(void)ev_buf_free((u8 *)edb);
+		edb = NULL;
+	}
 }
 
 static void edbArm(void)
@@ -692,9 +702,9 @@ static void edbArm(void)
 static int edbTimeoutRun(void)
 {
 	if (edbState == EDB_HELD) {
-		edbReply(edb.held.nwk, edb.held.tsn, ZDO_TIMEOUT);
+		edbReply(edb->u.held.nwk, edb->u.held.tsn, ZDO_TIMEOUT);
 	}
-	edbState = EDB_IDLE;
+	edbFinish();
 	return -1;
 }
 
@@ -718,15 +728,15 @@ static void edbRspCb(void *p)
 	if (ind != NULL && ind->zpdu != NULL && ind->length >= 2) {
 		st = ind->zpdu[1];
 	}
-	if (edbFirst) {
+	if (edb->first) {
 		/* The first Unbind_req decides: NO_ENTRY means the binding is made. */
-		edbFirst = FALSE;
-		edbBind = (st == ZDO_NO_ENTRY);
-		edbCur = edbBind ? 0 : 1;
+		edb->first = FALSE;
+		edb->bind = (st == ZDO_NO_ENTRY);
+		edb->cur = edb->bind ? 0 : 1;
 	} else {
-		edbCur++;
+		edb->cur++;
 	}
-	if (edbCur >= edbJobN) {
+	if (edb->cur >= edb->jobN) {
 		edbFinish();
 		return;
 	}
@@ -735,16 +745,16 @@ static void edbRspCb(void *p)
 
 static void edbStepSend(void)
 {
-	u8 rev = (edb.run.rev >> edbCur) & 1;
-	const edbDev_t *src = &edb.run.dev[rev];
-	const edbDev_t *dst = &edb.run.dev[rev ^ 1];
+	u8 rev = (edb->u.run.rev >> edb->cur) & 1;
+	const edbDev_t *src = &edb->u.run.dev[rev];
+	const edbDev_t *dst = &edb->u.run.dev[rev ^ 1];
 	u8 pdu[22];
 	zdo_zdp_req_t req;
 
 	pdu[0] = zdp_seqNext();
 	memcpy(pdu + 1, src->ieee, sizeof(addrExt_t));
 	pdu[9] = src->ep;
-	(void)zbi_put16(pdu + 10, edb.run.cluster[edbCur]);
+	(void)zbi_put16(pdu + 10, edb->u.run.cluster[edb->cur]);
 	pdu[12] = LONG_EXADDR_DSTENDPOINT;
 	memcpy(pdu + 13, dst->ieee, sizeof(addrExt_t));
 	pdu[21] = dst->ep;
@@ -754,7 +764,7 @@ static void edbStepSend(void)
 	req.zduLen = sizeof pdu;
 	req.dst_nwk_addr = src->nwk;
 	req.dst_addr_mode = SHORT_ADDR_MODE;
-	req.cluster_id = edbBind ? BIND_REQ_CLID : UNBIND_REQ_CLID;
+	req.cluster_id = edb->bind ? BIND_REQ_CLID : UNBIND_REQ_CLID;
 	req.zdpSeqNum = pdu[0];
 	req.zdoRspReceivedIndCb = edbRspCb;
 	zdo_send_req(&req);
@@ -850,11 +860,17 @@ void zdo_endDeviceBindIndicate(void *buf)
 		if (r.srcEp == 0 || r.srcEp == 0xff) {
 			edbReply(r.nwk, r.tsn, ZDO_INVALID_EP);
 			if (edbState == EDB_HELD) {
-				edbReply(edb.held.nwk, edb.held.tsn, ZDO_INVALID_EP);
+				edbReply(edb->u.held.nwk, edb->u.held.tsn, ZDO_INVALID_EP);
 			}
 			edbFinish();
 		} else if (edbState == EDB_IDLE) {
-			edb.held = r;
+			edb = (edbData_t *)ev_buf_allocate(sizeof(edbData_t));
+			if (edb == NULL) {
+				edbReply(r.nwk, r.tsn, ZDO_TABLE_FULL);
+				(void)zb_buf_free(b);
+				return;
+			}
+			edb->u.held = r;
 			edbState = EDB_HELD;
 			edbArm();
 		} else {
@@ -863,26 +879,26 @@ void zdo_endDeviceBindIndicate(void *buf)
 			edbRun_t run;
 
 			edbDisarm();
-			if (edb.held.profile != r.profile &&
-			    edb.held.profile != WILDCARD_PROFILE_ID &&
+			if (edb->u.held.profile != r.profile &&
+			    edb->u.held.profile != WILDCARD_PROFILE_ID &&
 			    r.profile != WILDCARD_PROFILE_ID) {
 				jobs = 0;
 			} else {
-				jobs = edbBuildJobs(&run, &edb.held, &r);
+				jobs = edbBuildJobs(&run, &edb->u.held, &r);
 			}
 			if (jobs == 0) {
-				edbReply(edb.held.nwk, edb.held.tsn, ZDO_NO_MATCH);
+				edbReply(edb->u.held.nwk, edb->u.held.tsn, ZDO_NO_MATCH);
 				edbReply(r.nwk, r.tsn, ZDO_NO_MATCH);
 				edbFinish();
 			} else {
-				edbReply(edb.held.nwk, edb.held.tsn, ZDO_SUCCESS);
+				edbReply(edb->u.held.nwk, edb->u.held.tsn, ZDO_SUCCESS);
 				edbReply(r.nwk, r.tsn, ZDO_SUCCESS);
-				edb.run = run;
-				edbJobN = jobs;
+				edb->u.run = run;
+				edb->jobN = jobs;
 				edbState = EDB_RUNNING;
-				edbFirst = TRUE;
-				edbBind = FALSE;
-				edbCur = 0;
+				edb->first = TRUE;
+				edb->bind = FALSE;
+				edb->cur = 0;
 				edbStepSend();
 			}
 		}

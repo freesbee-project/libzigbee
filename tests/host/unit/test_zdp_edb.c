@@ -30,6 +30,27 @@ static bool saw(const char *s)
 	return r;
 }
 
+static bool noEvBuf;
+static int evHeld;
+
+u8 *ev_buf_allocate(u16 size)
+{
+	static u32 mem[64];
+
+	if (noEvBuf || size > sizeof mem || evHeld != 0) {
+		return NULL;
+	}
+	evHeld++;
+	return (u8 *)mem;
+}
+
+buf_sts_t ev_buf_free(u8 *p)
+{
+	(void)p;
+	evHeld--;
+	return BUFFER_SUCC;
+}
+
 u8 zb_buf_free(zb_buf_t *b)
 {
 	return SUCCESS;
@@ -151,5 +172,12 @@ int main(void)
 	request(0x1111, 7, 3, 0x0104, in1, 1, out1, 2);
 	request(0x2222, 9, 0, 0x0104, in2, 2, out2, 1);
 	CHECK(saw("rsp 2222 c8020 tsn9 st130 rsp 1111 c8020 tsn7 st130 "));
+
+	/* The data of a procedure is held only while one runs; without a
+	 * buffer for it the first request is refused. */
+	CHECK(evHeld == 0);
+	noEvBuf = true;
+	request(0x1111, 7, 3, 0x0104, in1, 1, out1, 2);
+	CHECK(saw("rsp 1111 c8020 tsn7 st140 ") && evHeld == 0);
 	return t_failed != 0;
 }
