@@ -37,6 +37,12 @@ u8 mac_indirectAdd(const mac_txFrame_t *f, u8 addrMode, const u8 *addr);
 #define SCAN_REQ_RETRY_MS    5u
 #define SCAN_REQ_TRIES       20u
 #define SCAN_SWITCH_RETRY_MS 1u
+/* The next channel waits this many retries for the frame on the air, then the
+ * transmitter is taken for stuck. */
+#define SCAN_SWITCH_TRIES    1000u
+/* The longest wait for the completion of a scan request. Channel access with all
+ * its retries takes about 500 ms with the default parameters and a coarse timer. */
+#define SCAN_REQ_GUARD_MS    1000u
 
 /* ---- module state -------------------------------------------------------- */
 
@@ -76,6 +82,8 @@ typedef struct {
 	u8 reqPending;    /* the request of this channel is not queued yet */
 	u8 switchPending; /* the next channel waits for a frame on the air */
 	u8 reqTries;
+	u8 reqSent; /* the request is queued and not complete */
+	u16 switchTries;
 } _attribute_aligned_(4) mac_scan_t;
 
 static mac_assoc_t g_assoc;
@@ -270,8 +278,7 @@ static void scanFinish(void)
 }
 
 /* Beacon request (active) or orphan notification (orphan), sent on the channel
- * just tuned. Both are broadcast without acknowledgement. The result is not
- * waited for: the receiver listens for the full time anyway (mac.md 10). */
+ * just tuned. Both are broadcast without acknowledgement. */
 static bool scanSendRequest(void)
 {
 	u8 cmd;
@@ -305,18 +312,43 @@ static void scanStartDwell(void)
 	timerStart(&g_scanTimer, ms);
 }
 
-/* The command buffer may still hold an earlier frame, the poll of an end
- * device for instance: the request is tried again shortly, and the dwell
- * starts once it is queued. */
+/* The dwell starts when the transmission of the request has ended, whatever its
+ * result: channel access takes a part of the time otherwise, and the answers
+ * come after the channel was left (mac.md 10). Until then the scan timer guards
+ * against a completion that does not come.
+ *
+ * The command buffer may still hold an earlier frame, the poll of an end
+ * device for instance: the request is tried again shortly. */
 static void scanAsk(void)
 {
-	if (!scanSendRequest() && g_scan.reqTries < SCAN_REQ_TRIES) {
+	bool sent = scanSendRequest();
+
+	if (!sent && g_scan.reqTries < SCAN_REQ_TRIES) {
 		g_scan.reqTries++;
 		g_scan.reqPending = 1;
 		timerStart(&g_scanTimer, SCAN_REQ_RETRY_MS);
 		return;
 	}
 	g_scan.reqPending = 0;
+	if (sent) {
+		g_scan.reqSent = 1;
+		timerStart(&g_scanTimer, SCAN_REQ_GUARD_MS);
+	} else {
+		scanStartDwell();
+	}
+}
+
+/* A scan request has been sent or has failed. While reqSent is set the command
+ * buffer holds that request, so the completion is its own; a later one, after
+ * the guard, finds reqSent clear. */
+static void scanRequestDone(void)
+{
+	if (!g_scan.active || !g_scan.reqSent) {
+		return;
+	}
+	g_scan.reqSent = 0;
+	/* The guard may have expired in this pass of the task procedure. */
+	g_scan.dwellDone = 0;
 	scanStartDwell();
 }
 
@@ -328,12 +360,14 @@ static void scanNext(void)
 	u32 bit;
 
 	/* The channel is not changed under a frame and its acknowledgement. */
-	if (mac_txInFlight()) {
+	if (mac_txInFlight() && g_scan.switchTries < SCAN_SWITCH_TRIES) {
+		g_scan.switchTries++;
 		g_scan.switchPending = 1;
 		timerStart(&g_scanTimer, SCAN_SWITCH_RETRY_MS);
 		return;
 	}
 	g_scan.switchPending = 0;
+	g_scan.switchTries = 0;
 	if (g_scan.remain == 0) {
 		scanFinish();
 		return;
@@ -368,6 +402,12 @@ static void scanDwellEnd(void)
 	}
 	if (g_scan.reqPending) {
 		scanAsk();
+		return;
+	}
+	if (g_scan.reqSent) {
+		/* No completion of the request: listen all the same. */
+		g_scan.reqSent = 0;
+		scanStartDwell();
 		return;
 	}
 	if (g_scan.type == ED_SCAN) {
@@ -904,7 +944,7 @@ void mac_mlmeTxDone(const mac_txFrame_t *f, u8 status)
 	switch (f->kind) {
 	case MAC_TXK_BEACON_REQ:
 	case MAC_TXK_ORPHAN_REQ:
-		/* Scan requests: the scan does not wait for them. */
+		scanRequestDone();
 		break;
 
 	case MAC_TXK_ASSOC_REQ:

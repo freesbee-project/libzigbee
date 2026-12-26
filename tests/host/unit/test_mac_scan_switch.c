@@ -39,6 +39,6 @@ int main(void)
 	t_expire(&g_scanTimer);
 	g_scan.dwellDone = 0;
 	scanDwellEnd();
-	CHECK(tuned == 1 && g_scanTimer.period > 100);
+	CHECK(tuned == 1 && g_scan.reqSent);
 	return t_failed != 0;
 }

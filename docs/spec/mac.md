@@ -591,7 +591,14 @@ n is `scanDuration`, 0 to 7; 3 gives 138 ms, the value R22 recommends.
   `MAC_SUCCESS`) and list size 0.
 - `g_zbMacCtx.status` shows the scan type while it runs and `ZB_MAC_STATE_NORMAL` afterwards.
 - The receiver is on during the whole scan.
-- If the MAC cannot send its command on a channel, it still listens for the full time.
+- In an active and an orphan scan the time per channel counts from the end of the transmission of the
+  command, not from its request: channel access and the frame itself do not shorten it. Beacons and a
+  realignment that arrive before that end count too.
+- If the MAC cannot send its command on a channel (no frame buffer, channel access failure, no transmit
+  interrupt), it still listens for the full time, counted from the failure.
+- A completion of the command that does not come does not stop the scan: the MAC gives up waiting after
+  1 s and listens for the full time. A frame still in progress delays the change of channel by at most
+  1000 retries of 1 ms.
 - Beacon requests and orphan notifications are broadcast without acknowledgement, with CSMA.
 - At the end the channel and radio state from before the scan are restored, then the result is available to the
   NWK layer. This also applies after a successful orphan scan. The channel on which the parent answered is then

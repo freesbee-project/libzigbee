@@ -1,8 +1,8 @@
 /* SOURCES:
  * ROLE: ed */
 /* A scan started while the command buffer holds another frame, a poll for
- * instance, still sends its beacon request, and listens from then on. The
- * source is included for its state. */
+ * instance, still sends its beacon request, and listens from its completion on.
+ * The source is included for its state. */
 #include "../../../src/mac/mac_mlme.c"
 #include "test.h"
 #include "fake_timer.h"
@@ -34,6 +34,7 @@ static void expire(void)
 int main(void)
 {
 	static zb_buf_t buf;
+	mac_txFrame_t f = {0};
 	zb_mac_mlme_scan_req_t *r = (zb_mac_mlme_scan_req_t *)buf.buf;
 
 	g_scanTimer.cb = flagTimerCb;
@@ -47,7 +48,9 @@ int main(void)
 	CHECK(sent == 0 && g_scan.active);
 	expire();
 	CHECK(sent == 1 && g_scan.active);
-	CHECK(g_scanTimer.period > 100); /* the full dwell */
+	f.kind = MAC_TXK_BEACON_REQ;
+	mac_mlmeTxDone(&f, MAC_SUCCESS);
+	CHECK(g_scanTimer.period == 138); /* the full dwell */
 	expire();
 	CHECK(sent == 1 && !g_scan.active);
 	return t_failed != 0;
