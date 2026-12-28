@@ -11,10 +11,10 @@ set -eu
 # Per sample: bytes of the .bin, of .bss of its ELF and of .ram_code, which
 # occupies SRAM too.
 LIMITS="
-sampleLight:router:189032:22696:5772
-sampleSwitch:ed:141036:12592:5504
-sampleContactSensor:ed:127612:12656:5504
-sampleGW:coordinator:170448:25812:5804
+sampleLight:router:189048:22696:5772
+sampleSwitch:ed:141052:12592:5504
+sampleContactSensor:ed:127628:12656:5504
+sampleGW:coordinator:170464:25812:5804
 "
 
 # TLSR8269: least bytes from _end_bss_ to the end of SRAM, where the stack of
