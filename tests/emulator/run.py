@@ -9,8 +9,8 @@ parallel.
   run.py --emulator mcuemu --images DIR --out DIR --pair new:vendor --pair ...
 
 A pair is <coordinator build>:<node build>. A node build whose name ends in
--probe (tests/sdk_apps, PROBE=1) must also answer a request to itself, rejoin, leave,
-and join again. A node that associates more often than its scenario needs fails.
+-probe (tests/sdk_apps, PROBE=1) must also answer a request to itself, rejoin, leave
+with rejoin and come back, leave, and join again. A node that associates more often than its scenario needs fails.
 
 --chain <coordinator>:<router>:<node> puts the router between two nodes that do not
 hear each other. The node must join through it and talk to the coordinator.
@@ -33,7 +33,7 @@ import sys
 NODES = {"router": "sampleLight", "switch": "sampleSwitch", "contact": "sampleContactSensor"}
 TC_LINK_KEY = "5a:69:67:42:65:65:41:6c:6c:69:61:6e:63:65:30:39"
 FIELDS = ["frame.time_relative", "wpan.src16", "wpan.dst16", "wpan.cmd", "wpan.assoc.status", "wpan.seq_no",
-          "zbee_nwk.src", "zbee_nwk.dst", "zbee_nwk.cmd.id", "zbee_nwk.security", "zbee_aps.cmd.id",
+          "zbee_nwk.src", "zbee_nwk.dst", "zbee_nwk.cmd.id", "zbee_nwk.cmd.leave.rejoin", "zbee_nwk.security", "zbee_aps.cmd.id",
           "zbee_aps.cluster", "zbee_aps.zdp_cluster", "_ws.col.info"]
 
 MCU = """  - id: {id}
@@ -109,16 +109,19 @@ def check(fr, probe=False):
     node = None
     got = dict.fromkeys(["associated", "transport_key", "device_annce", "app_data"], False)
     if probe:
-        got.update(self_request=False, rejoin_answered=False, rejoined=False, left=False,
-                   joined_again=False)
+        got.update(self_request=False, rejoin_answered=False, rejoined=False, left_to_rejoin=False,
+                   back=False, left=False, joined_again=False)
     for f in fr:
         if probe and node and f["zbee_nwk.src"] == node:
             if num(f["zbee_aps.cluster"]) == 0xfc01:
                 got["self_request"] = True
             if num(f["zbee_aps.cluster"]) == 0xfc02:
                 got["rejoined"] = True
+            if got["left_to_rejoin"] and num(f["zbee_aps.cluster"]) == 0xfc03:
+                got["back"] = True
             if num(f["zbee_nwk.cmd.id"]) == 4:
-                got["left"] = True
+                flag = f["zbee_nwk.cmd.leave.rejoin"].split(",")[0]
+                got["left_to_rejoin" if flag in ("1", "True") else "left"] = True
         if probe and num(f["zbee_nwk.cmd.id"]) == 7:
             got["rejoin_answered"] = True
         if got.get("left") and num(f["zbee_aps.zdp_cluster"]) == 0x0013:
@@ -193,7 +196,7 @@ def main():
     p.add_argument("--chip", choices=CHIPS, default="8258")
     p.add_argument("--start", action="append", help="start of the node, whole seconds")
     p.add_argument("--time", default="25s")
-    p.add_argument("--probe-time", default="50s", help="time of a -probe node, which does more")
+    p.add_argument("--probe-time", default="65s", help="time of a -probe node, which does more")
     p.add_argument("--timeout", type=int, default=100)
     p.add_argument("--seed", type=int, default=1)
     args = p.parse_args()

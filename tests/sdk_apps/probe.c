@@ -4,7 +4,9 @@
  *      a frame on cluster 0xFC01 to the coordinator;
  *   2. rejoins on its channel and, once back, sends a frame on cluster
  *      0xFC02;
- *   3. leaves the network and, once out, steers to join again.
+ *   3. leaves with the rejoin flag and, once back, sends a frame on cluster
+ *      0xFC03;
+ *   4. leaves the network and, once out, steers to join again.
  * When a stack saves its security state after the leave with the old network
  * key or a stale number of key pairs, the probe stops the device, so that it
  * never joins again. tests/emulator/run.py watches the air. */
@@ -14,6 +16,7 @@
 
 #define PROBE_CLUSTER  0xFC01
 #define REJOIN_CLUSTER 0xFC02
+#define BACK_CLUSTER   0xFC03
 
 extern void __real_zdo_init(void);
 extern void __real_zdo_ssInfoSaveToFlash(void);
@@ -67,6 +70,18 @@ static s32 step(void *arg)
 		rejoining = 1;
 		n = 0;
 		zb_rejoinReq(1ul << g_zbMacPib.phyChannelCur, 3);
+	} else if (rejoining == 2 && n == 6) {
+		nlme_leave_req_t req;
+
+		rejoining = 3;
+		n = 0;
+		TL_SETSTRUCTCONTENT(req, 0);
+		req.rejoin = TRUE;
+		zb_nlmeLeaveReq(&req);
+	} else if (rejoining == 3 && n == 6) {
+		/* Late enough for a router to have finished its leave. */
+		report(BACK_CLUSTER);
+		rejoining = 4;
 	} else if (n == 4 && rejoining == 0) {
 		zdo_simple_descriptor_req_t req;
 		u8 seq;
@@ -74,7 +89,7 @@ static s32 step(void *arg)
 		req.nwk_addr_interest = zb_getLocalShortAddr();
 		req.endpoint = 1;
 		zb_zdoSimpleDescReq(zb_getLocalShortAddr(), &req, &seq, answer);
-	} else if (rejoining == 2 && n == 6) {
+	} else if (rejoining == 4 && n == 9) {
 		memcpy(oldKey, ss_ib.nwkSecurMaterialSet[ss_ib.activeSecureMaterialIndex].key,
 		       CCM_KEY_SIZE);
 		leaving = 1;
