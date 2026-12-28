@@ -1,7 +1,8 @@
 /* SOURCES: src/zdo/zdo_leave.c
  * ROLE: ed */
 /* A rejoin after a leave that cannot start is tried again and the network data
- * stays; a parent failure whose direct join cannot start keeps the polling. */
+ * stays; frames are received when it starts, so that its response arrives; a
+ * parent failure whose direct join cannot start keeps the polling. */
 #include "zbi.h"
 #include "zdo_int.h"
 #include "zdo_if.h"
@@ -20,6 +21,7 @@ zdo_touchLinkCb_t *zdoTouchLinkCb;
 const addrExt_t g_zero_addr;
 
 static int erased, starts, directs;
+static nlme_state_t stateAtStart; /* NWK drops all frames while leaving */
 static zdo_status_t startSts = ZDO_INVALID_REQUEST;
 
 nv_sts_t nv_resetToFactoryNew(void)
@@ -33,6 +35,7 @@ zdo_status_t zdo_nwkRejoinStart(u32 scanChannels, u8 scanDuration)
 	(void)scanChannels;
 	(void)scanDuration;
 	starts++;
+	stateAtStart = g_zbNwkCtx.user_state;
 	return startSts;
 }
 
@@ -75,9 +78,22 @@ int main(void)
 	}
 	t_expire(t);
 	CHECK(starts == 1 && erased == 0 && t_running() == t);
+	CHECK(stateAtStart == NLME_IDLE);
+	/* A join of the application that is under way keeps its state. */
+	g_zbNwkCtx.user_state = NLME_JOINING;
 	startSts = ZDO_SUCCESS;
 	t_expire(t);
 	CHECK(starts == 2 && erased == 0 && t_running() == NULL);
+	CHECK(stateAtStart == NLME_JOINING);
+
+	/* The rejoin starts at once. */
+	g_zbNwkCtx.user_state = NLME_IDLE;
+	g_zbNwkCtx.joined = 1;
+	buf.hdr.leaveRejoin = 1;
+	zdo_nlmeLeaveCnf(&buf);
+	CHECK(g_zbNwkCtx.user_state == NLME_LEAVING);
+	t_expire(t_running());
+	CHECK(starts == 3 && stateAtStart == NLME_IDLE && t_running() == NULL);
 
 	/* No timer in the pool for the end of the membership: the tick starts
 	 * it, and the rejoin goes on. */
@@ -92,6 +108,6 @@ int main(void)
 	zdo_leaveSecondTick();
 	CHECK(t_running() != NULL);
 	t_expire(t_running());
-	CHECK(starts == 3);
+	CHECK(starts == 4);
 	return t_failed != 0;
 }
