@@ -14,6 +14,7 @@ static int len_;
 #define LOG(...) (len_ += snprintf(log_ + len_, sizeof log_ - len_, __VA_ARGS__))
 
 zb_info_t g_zbInfo;
+bool NWK_HEADER_SRC_IEEE_INCLUDE;
 static zb_buf_t buf;
 static zdo_callback rspCb;
 static u8 seq;

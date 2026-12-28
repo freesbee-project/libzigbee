@@ -8,6 +8,7 @@
 #include "test.h"
 
 zb_info_t g_zbInfo;
+bool NWK_HEADER_SRC_IEEE_INCLUDE;
 static u8 rsp[64];
 static u8 rspLen;
 

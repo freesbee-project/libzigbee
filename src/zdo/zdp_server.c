@@ -31,6 +31,12 @@
 #define ZDP_MATCH_MAX       16
 #define ZDP_EDB_CLUSTER_MAX 16
 
+/* A simple descriptor response may be longer. A secured frame of 116 octets
+ * leaves 82 for it behind the NWK and APS headers, AF takes 80; the source
+ * IEEE address in the NWK header leaves 74. */
+#define ZDP_SIMPLE_RSP_MAX      80u
+#define ZDP_SIMPLE_RSP_IEEE_MAX 74u
+
 #define ZDP_ADDR_LEN 8
 
 /* Fixed sizes of the request fields used here, with the TSN. */
@@ -209,7 +215,7 @@ void zdp_serve(void *buf, u8 minLen, zdp_serveFn fn)
 {
 	zb_buf_t *b = (zb_buf_t *)buf;
 	const aps_data_ind_t *ind = (const aps_data_ind_t *)b->buf;
-	u8 pdu[ZDP_RSP_MAX];
+	u8 pdu[ZDP_SIMPLE_RSP_MAX];
 	u8 n;
 
 	if (ind->asdu != NULL && ind->asduLength >= (minLen & ~ZDP_BCAST_TOO) &&
@@ -416,7 +422,7 @@ static u8 descriptorsRsp(const aps_data_ind_t *ind, const u8 *a, u8 *pdu)
 	} else {
 		u8 ep = a[3];
 		const af_simple_descriptor_t *sd = NULL;
-		u8 size = 0;
+		unsigned int size = 0;
 
 		if (!simpleEpAccepted(ep)) {
 			status = ZDO_INVALID_EP;
@@ -425,15 +431,17 @@ static u8 descriptorsRsp(const aps_data_ind_t *ind, const u8 *a, u8 *pdu)
 			if (sd == NULL) {
 				status = ZDO_NOT_ACTIVE;
 			} else {
-				size = (u8)(8 + 2 * (sd->app_in_cluster_count +
-						     sd->app_out_cluster_count));
-				if (4 + 1 + size > ZDP_RSP_MAX) {
+				size = 8u + 2u * ((unsigned int)sd->app_in_cluster_count +
+						  sd->app_out_cluster_count);
+				if (4u + 1u + size >
+				    (NWK_HEADER_SRC_IEEE_INCLUDE ? ZDP_SIMPLE_RSP_IEEE_MAX
+								 : ZDP_SIMPLE_RSP_MAX)) {
 					status = ZDO_INSUFFICIENT_SPACE;
 				}
 			}
 		}
 		if (status == ZDO_SUCCESS) {
-			pdu[n++] = size;
+			pdu[n++] = (u8)size;
 			n = (u8)(n + simpleDescEncode(pdu + n, sd));
 		} else {
 			pdu[n++] = 0;
