@@ -85,6 +85,7 @@ library, the port, the audits, the port notes or a disassembly.
 | RAM reduction (size-ram.md A-F) | coordinator | the task file size-ram.md, `docs/spec/`, sources of this repository and of the open SDK, emulator runs; a patched copy of the SDK `ev_timer.c` under `build/` to count busy timers; vendor archives linked for the total free RAM and image size only |
 | the time per channel of an active and an orphan scan counts from the end of the request | agent | `docs/spec/mac.md`, sources of this repository and of zephyr-zb, host tests, runs of native_sim networks |
 | Simple_Desc responses longer than a ZDO command; reception before the rejoin that ends a leave | agent | `docs/spec/zdo.md`, sources of this repository and of the open SDK, host tests, emulator runs; the fixes follow those made earlier in zephyr-zb3, itself from this repository |
+| a broadcast permit join that is not applied to the device itself is reported as a failure | agent | `docs/spec/zdo.md`, sources of this repository, host tests; found and fixed first in zephyr-zb3, itself from this repository |
 
 Hashes of the annex C test vectors were added to
 `scripts/cleanroom/public_keys.txt` after checking that each value occurs in the
