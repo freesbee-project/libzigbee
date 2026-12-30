@@ -30,6 +30,10 @@ repository. Give them to the build as 32 hex digits each:
 Without the first a device cannot join a distributed network with that key,
 without the second there is no touchlink.
 
+The `libraries` workflow builds the three TLSR8258 archives with the
+[TC32 toolchain](https://github.com/devbis/tc32) and publishes them as the
+`tc32_gcc` artifact.
+
 ## Test
 
     scripts/check_exports.sh <toolchain>/bin/tc32-elf-nm build
